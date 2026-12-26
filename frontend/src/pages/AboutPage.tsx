@@ -1,12 +1,13 @@
 import { useSystemStatus } from '@/api/hooks'
 import { BrandMark } from '@/components/Brand'
 import { PageHeader } from '@/components/ui/PageHeader'
-import { BookOpen, Layers, Palette, ShieldCheck } from 'lucide-react'
+import { useUiStore } from '@/store/uiStore'
+import { BookOpen, Download, Layers, Palette, ShieldCheck } from 'lucide-react'
 
 const capabilities = [
     {
         title: 'Preset-driven training',
-        text: 'Thirty curated diffusion-pipe presets covering every entry on upstream’s supported-models list, from SDXL and FLUX to HiDream, Qwen-Image-2.1, MiniMax-H3-Image and LTX 2.3, with model-specific fields and VRAM-aware defaults. Any other upstream option can be added as TOML.'
+        text: 'Thirty curated diffusion-pipe presets covering every entry on upstream’s supported-models list, from SDXL and FLUX to HiDream, Qwen-Image-2.1, MiniMax-H3-Image and LTX 2.3, with model-specific fields, VRAM-aware defaults and official Hugging Face download locations. Any other upstream option can be added as TOML.'
     },
     {
         title: 'Datasets that stay yours',
@@ -37,6 +38,7 @@ const stack = [
 
 export function AboutPage() {
     const statusQuery = useSystemStatus()
+    const go = useUiStore((state) => state.go)
     const version = statusQuery.data?.version ?? '0.1.0'
     return (
         <div>
@@ -68,10 +70,22 @@ export function AboutPage() {
                                 queue.
                             </p>
                             <p>
-                                Model weights are never downloaded for you, and nothing here claims
-                                to replace upstream. Installation, GPU selection and model choices
-                                stay explicit.
+                                Weights are never fetched silently: the Downloads section can
+                                pre-fetch each preset from official Hugging Face repositories with
+                                live progress, or a first real run can download missing managed
+                                files automatically before training starts using your own HF token.
+                                Nothing here claims to replace upstream; installation, GPU selection
+                                and model choices stay explicit.
                             </p>
+                        </div>
+                        <div className="mt-5">
+                            <button
+                                type="button"
+                                className="btn btn-sm"
+                                onClick={() => go('downloads')}
+                            >
+                                <Download /> Model downloads
+                            </button>
                         </div>
                         <div className="mt-6 flex flex-wrap gap-2">
                             {stack.map((item, index) => (
@@ -184,8 +198,8 @@ export function AboutPage() {
                     <ul className="mt-5 flex flex-col gap-3.5 text-sm leading-relaxed">
                         {[
                             [
-                                'No model downloads.',
-                                'Point model fields at files or folders you already have. HF_TOKEN is passed through only for gated model loading during a real run.'
+                                'No silent model downloads.',
+                                'Weights only download from official Hugging Face repositories when you click Download model or start the first real run with missing files. The saved HF_TOKEN is never returned by the API or written to job snapshots and logs.'
                             ],
                             [
                                 'No silent fallback.',

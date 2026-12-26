@@ -64,9 +64,9 @@ The Docker daemon was not available in the environment where this repository was
    ```
 
    Sign in with that password. It is regenerated on every container start.
-7. Open **Settings** in the app to confirm `DeepSpeed · ready`. Open **Deploy** for the same checklist from inside the app.
+7. Open **Settings** in the app to confirm `DeepSpeed · ready` and optionally save your `HF_TOKEN`. Open **Deploy** for the same checklist from inside the app.
 
-Mounting `/workspace` is strongly recommended: models you download, datasets, queue state, logs, config snapshots and trained outputs all live there. Without a volume, stopping or recreating the pod loses them.
+Mounting `/workspace` is strongly recommended: models you download, datasets, queue state, logs, config snapshots, a saved HF token and trained outputs all live there. Without a volume, stopping or recreating the pod loses them. Use the in-app **Downloads** section (or [Training reference — Model downloads](training.md#model-downloads)) to pre-download weights into `/workspace/models`; starting a real training job with missing managed model files downloads them automatically before training begins.
 
 ## Vast.ai
 
@@ -149,7 +149,7 @@ The effective values are shown in the app under **Settings**. Do not include rea
 - Login sessions are in-memory, HttpOnly, SameSite=Strict cookies valid for 12 hours; restarting the container signs everyone out. Failed logins hit a global backoff after five attempts.
 - The app listens on `0.0.0.0` only inside the container. Public cloud exposure is controlled by your port mapping/provider proxy. Use HTTPS (provider proxy or your own TLS termination).
 - Any request with `Sec-Fetch-Site: cross-site` to `/api` is rejected; CORS is disabled. Cookies are host-only, so only expose one GUI per hostname if you run multiple instances.
-- Container jobs and secrets: `DIFFUSION_PIPE_GUI_PASSWORD` is removed from child training environments. `HF_TOKEN` is inherited for real model loading and is never added to configs or logs by the backend. Do not put secrets in TOML overrides—they are rejected.
+- Container jobs and secrets: `DIFFUSION_PIPE_GUI_PASSWORD` is removed from child training environments. `HF_TOKEN` is inherited for real model loading and is never added to configs or logs by the backend. A token saved from Settings is written to `/workspace/.diffusion-pipe-gui/settings.json` (inside the volume) and takes precedence over the environment value; protect the workspace volume and GUI password accordingly. Do not put secrets in TOML overrides—they are rejected.
 
 ## Storage layout and backups
 
@@ -157,12 +157,13 @@ Inside the `/workspace` volume:
 
 ```text
 workspace/
-  models/                       your weights (you manage these)
+  models/                       downloaded weights (<preset_id>/<repo>/... when fetched in-app)
   datasets/library/...          managed media + captions
   training_runs/<folder>/<timestamp>/   checkpoints, adapters, TB logs, configs
   .diffusion-pipe-gui/
     datasets.json
     jobs.json
+    settings.json               saved HF token (mode 0600 where supported)
     jobs/<id>/{train.toml,dataset.toml,job.log}
     tmp/
   .cache/huggingface/

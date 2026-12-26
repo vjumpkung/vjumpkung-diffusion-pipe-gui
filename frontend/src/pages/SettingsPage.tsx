@@ -1,12 +1,16 @@
+import { api, errorMessage } from '@/api/client'
 import { queryKeys, useSystemStatus } from '@/api/hooks'
-import type { RuntimeInfo, SystemPaths, SystemStatus } from '@/api/types'
+import type { HFTokenStatus, RuntimeInfo, SystemPaths, SystemStatus } from '@/api/types'
 import { CodeBlock } from '@/components/ui/CodeBlock'
 import { EmptyState } from '@/components/ui/EmptyState'
+import { TextField } from '@/components/ui/Field'
 import { PageHeader } from '@/components/ui/PageHeader'
 import { cx, formatBytes } from '@/lib/format'
+import { useToastStore } from '@/store/toastStore'
 import { useUiStore } from '@/store/uiStore'
-import { useQueryClient } from '@tanstack/react-query'
-import { CircleAlert, FolderOpen, Gauge, KeyRound, RefreshCw, Server } from 'lucide-react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { CircleAlert, Download, FolderOpen, Gauge, KeyRound, RefreshCw, Server } from 'lucide-react'
+import { useState } from 'react'
 
 function shellQuote(value: string): string {
     return `'${value.replaceAll("'", "'\\''")}'`
@@ -25,7 +29,8 @@ function environmentPreview(status: SystemStatus): string {
         '',
         '# Optional; never displayed here. Restart the backend after changing it:',
         "# export DIFFUSION_PIPE_GUI_PASSWORD='…'",
-        '# export DIFFUSION_PIPE_GUI_COOKIE_SECURE=1   # behind direct HTTPS'
+        '# export DIFFUSION_PIPE_GUI_COOKIE_SECURE=1   # behind direct HTTPS',
+        '# export HF_TOKEN=hf_…   # fallback; a token saved in Settings takes precedence'
     ].join('\n')
 }
 
@@ -86,14 +91,55 @@ const behaviorNotes = [
     'One job runs at a time. Queueing never starts a worker; Start next claims the oldest queued run.',
     'Each job stores an immutable copy of train.toml and dataset.toml, so later dataset edits do not change queued runs.',
     'Training subprocesses are launched as an argument list, never through a shell.',
+    'Missing model files download automatically before a first real training run. Pre-download them from the Downloads page to save time.',
     'Deleting a job removes its record and log snapshot. Collected files under training_runs are left in place.'
 ]
 
 export function SettingsPage() {
     const queryClient = useQueryClient()
     const go = useUiStore((state) => state.go)
+    const pushToast = useToastStore((state) => state.push)
     const statusQuery = useSystemStatus()
     const status = statusQuery.data
+    const [tokenDraft, setTokenDraft] = useState('')
+    const saveToken = useMutation({
+        mutationFn: () => api.put<HFTokenStatus>('/api/settings/hf-token', { token: tokenDraft }),
+        onSuccess: (result) => {
+            setTokenDraft('')
+            void queryClient.invalidateQueries({ queryKey: queryKeys.system })
+            pushToast({
+                tone: 'success',
+                title: 'Hugging Face token saved',
+                message:
+                    result.source === 'settings'
+                        ? 'Gated downloads and real training runs now use the saved token.'
+                        : 'Token status was refreshed.'
+            })
+        },
+        onError: (error) =>
+            pushToast({
+                tone: 'error',
+                title: 'Could not save the token',
+                message: errorMessage(error)
+            })
+    })
+    const clearToken = useMutation({
+        mutationFn: () => api.delete<void>('/api/settings/hf-token'),
+        onSuccess: () => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.system })
+            pushToast({
+                tone: 'info',
+                title: 'Saved HF token cleared',
+                message: 'The app falls back to HF_TOKEN from the environment, if one is set.'
+            })
+        },
+        onError: (error) =>
+            pushToast({
+                tone: 'error',
+                title: 'Could not clear the token',
+                message: errorMessage(error)
+            })
+    })
     const refresh = () => {
         void queryClient.invalidateQueries({ queryKey: queryKeys.system })
         void queryClient.invalidateQueries({ queryKey: queryKeys.resources })
@@ -105,7 +151,7 @@ export function SettingsPage() {
                     <span className="marker marker-pink marker-animate">Settings</span>
                 </>
             }
-            description="How this instance is wired at startup. Runtime paths and authentication come from environment variables; restart the backend after changing them."
+            description="How this instance is wired at startup. Runtime paths and authentication come from environment variables; the Hugging Face token can also be saved here for downloads and training."
             actions={
                 <button
                     type="button"
@@ -260,6 +306,103 @@ export function SettingsPage() {
                             </div>
                         </div>
                         <PathDetails paths={status.paths} />
+                    </section>
+
+                    <section
+                        aria-labelledby="hf-token-settings-heading"
+                        className="card p-5 sm:p-6"
+                    >
+                        <div className="flex items-start gap-3">
+                            <span className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-card text-foreground">
+                                <Download className="size-5" aria-hidden="true" />
+                            </span>
+                            <div>
+                                <h2
+                                    id="hf-token-settings-heading"
+                                    className="text-xl leading-tight font-bold tracking-[-0.01em]"
+                                >
+                                    Hugging Face access
+                                </h2>
+                                <p className="mt-1 text-sm leading-relaxed text-muted-foreground">
+                                    Save a Hugging Face token for gated model downloads and training
+                                    runs. It is stored locally under the app data folder and is
+                                    never returned by the API or written to snapshots and logs.
+                                </p>
+                            </div>
+                        </div>
+                        <div className="mt-4 flex flex-wrap items-center gap-2">
+                            <span
+                                className={cx(
+                                    'tag',
+                                    status.hf_token_configured ? 'tag-cyan' : 'tag-neutral'
+                                )}
+                            >
+                                {status.hf_token_source === 'settings'
+                                    ? 'Saved in Settings'
+                                    : status.hf_token_source === 'environment'
+                                      ? 'Using environment HF_TOKEN'
+                                      : 'No token configured'}
+                            </span>
+                        </div>
+                        <form
+                            className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end"
+                            onSubmit={(event) => {
+                                event.preventDefault()
+                                if (tokenDraft.trim()) saveToken.mutate()
+                            }}
+                        >
+                            <TextField
+                                id="hf-token"
+                                className="min-w-0 flex-1"
+                                label="Hugging Face token"
+                                type="password"
+                                mono
+                                value={tokenDraft}
+                                onChange={setTokenDraft}
+                                placeholder={
+                                    status.hf_token_configured
+                                        ? 'Enter a new token to replace the saved one'
+                                        : 'hf_…'
+                                }
+                                help="Used for gated model downloads and passed to real training runs as HF_TOKEN."
+                                autoComplete="off"
+                                maxLength={512}
+                            />
+                            <button
+                                type="submit"
+                                className="btn btn-primary shrink-0"
+                                disabled={!tokenDraft.trim() || saveToken.isPending}
+                            >
+                                {saveToken.isPending ? (
+                                    <span className="spinner" aria-hidden="true" />
+                                ) : (
+                                    <Download />
+                                )}
+                                Save token
+                            </button>
+                        </form>
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-xs leading-relaxed text-muted-foreground">
+                                {status.hf_token_source === 'environment'
+                                    ? 'The environment HF_TOKEN is active. Saving a token here overrides it; clearing falls back to the environment value.'
+                                    : status.hf_token_source === 'settings'
+                                      ? 'The token is saved locally. Clearing it falls back to HF_TOKEN from the environment, if any.'
+                                      : 'You can also provide HF_TOKEN in the environment; a token saved here takes precedence.'}
+                            </p>
+                            {status.hf_token_source === 'settings' ? (
+                                <button
+                                    type="button"
+                                    className="btn btn-quiet btn-sm shrink-0"
+                                    onClick={() => clearToken.mutate()}
+                                    disabled={clearToken.isPending}
+                                >
+                                    {clearToken.isPending ? (
+                                        <span className="spinner" aria-hidden="true" />
+                                    ) : null}
+                                    Clear saved token
+                                </button>
+                            ) : null}
+                        </div>
                     </section>
 
                     <section aria-labelledby="env-settings-heading" className="card p-5 sm:p-6">

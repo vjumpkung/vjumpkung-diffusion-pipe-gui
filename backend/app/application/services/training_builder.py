@@ -38,6 +38,7 @@ from ..dto import (
     ValidationIssue,
 )
 from .dataset_renderer import DatasetTomlRenderer
+from .model_assets import managed_model_paths
 
 _PLACEHOLDER = re.compile(r"^\$\{([A-Za-z0-9_]+)(\?)?\}$")
 _OMIT = object()
@@ -277,6 +278,27 @@ class TrainingConfigBuilder:
 
         output_dir_abs, output_ok = self._validate_output_folder(request, errors)
         model_values, model_ok = self._validate_model(preset, request, runtime, errors)
+        if runtime.mode == "deepspeed":
+            managed = managed_model_paths(preset, self._settings.workspace_root)
+            missing_managed = [
+                path
+                for field_key, path in managed.items()
+                if isinstance(model_values.get(field_key), str)
+                and Path(cast(str, model_values[field_key])) == path
+                and not path.exists()
+            ]
+            if missing_managed:
+                warnings.append(
+                    ValidationIssue(
+                        field="model",
+                        severity="warning",
+                        message=(
+                            f"{len(missing_managed)} model asset(s) are not downloaded yet; "
+                            "they will be downloaded from Hugging Face automatically before "
+                            "the first real run starts."
+                        ),
+                    )
+                )
 
         training_values = self._merge_training(preset, request)
         launch_options, launch_ok = self._validate_launch(request, errors)
@@ -505,6 +527,11 @@ class TrainingConfigBuilder:
     ) -> tuple[dict[str, Any], bool]:
         typed: dict[str, Any] = {}
         ok = True
+        managed = (
+            managed_model_paths(preset, self._settings.workspace_root)
+            if runtime.mode == "deepspeed"
+            else {}
+        )
         for spec in preset.fields:
             raw = request.model.get(spec.key, "").strip()
             if not raw and spec.default is not None:
@@ -513,13 +540,23 @@ class TrainingConfigBuilder:
             if spec.kind == "path":
                 if not raw:
                     if spec.required:
-                        errors.append(
-                            ValidationIssue(field=field_name, message=f"{spec.label} is required.")
-                        )
-                        ok = False
+                        managed_path = managed.get(spec.key)
+                        if managed_path is not None:
+                            typed[spec.key] = str(managed_path)
+                        else:
+                            errors.append(
+                                ValidationIssue(
+                                    field=field_name, message=f"{spec.label} is required."
+                                )
+                            )
+                            ok = False
                     continue
                 value = self._normalise_model_path(raw, runtime.dp_dir)
-                if runtime.mode == "deepspeed" and runtime.ready and not Path(value).exists():
+                if runtime.mode == "deepspeed" and not Path(value).exists():
+                    managed_path = managed.get(spec.key)
+                    if managed_path is not None:
+                        typed[spec.key] = str(managed_path)
+                        continue
                     errors.append(
                         ValidationIssue(
                             field=field_name,

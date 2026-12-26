@@ -6,7 +6,7 @@ export type Theme = 'light' | 'dark'
 export type DatasetEditorTab = 'media' | 'settings'
 export type JobTab = 'logs' | 'outputs'
 
-const PAGES: Page[] = ['training', 'datasets', 'jobs', 'deploy', 'settings', 'about']
+const PAGES: Page[] = ['training', 'datasets', 'jobs', 'deploy', 'downloads', 'settings', 'about']
 
 export interface ParsedLocation {
     page: Page

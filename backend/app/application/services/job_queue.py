@@ -7,11 +7,12 @@ import contextlib
 import shlex
 import shutil
 import time
+import tomllib
 import zipfile
 from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
-from typing import Literal
+from typing import Any, Literal, cast
 from urllib.parse import quote
 from uuid import uuid4
 
@@ -29,8 +30,11 @@ from ...domain.ports import (
     RuntimeInspector,
     RuntimeLauncher,
 )
+from ...domain.presets import get_preset, has_preset
 from ..dto import LogChunk, OutputFile, OutputListing
 from .log_parser import TrainingLogParser
+from .model_assets import missing_download_paths
+from .model_downloads import ModelDownloadService
 from .training_builder import TrainingConfigBuilder
 
 _LOG_CHUNK_LIMIT = 262_144
@@ -50,6 +54,7 @@ class JobQueueService:
         launcher: RuntimeLauncher,
         builder: TrainingConfigBuilder,
         log_parser: TrainingLogParser,
+        downloads: ModelDownloadService,
     ) -> None:
         self._settings: Settings = settings
         self._repository: JobRepository = repository
@@ -58,6 +63,7 @@ class JobQueueService:
         self._launcher: RuntimeLauncher = launcher
         self._builder: TrainingConfigBuilder = builder
         self._log_parser: TrainingLogParser = log_parser
+        self._downloads: ModelDownloadService = downloads
         self._lock: asyncio.Lock = asyncio.Lock()
         self._task: asyncio.Task[None] | None = None
         self._process: RunningTraining | None = None
@@ -280,26 +286,17 @@ class JobQueueService:
                 job,
                 ["", f"=== STARTED at {now} ===", f"Command: {job.command}", ""],
             )
-            try:
-                process = await self._launcher.launch(job.argv, runtime.working_dir, log_path)
-            except Exception as error:
-                failed_at = self._clock.now_iso()
-                job.error = f"Could not start the trainer: {error}"
-                job.transition(JobStatus.FAILED, failed_at)
-                self._append_log_lines(job, [f"=== FAILED at {failed_at}: {job.error} ==="])
+            if runtime.mode == "deepspeed" and self._needs_model_download(job):
+                self._active_job_id = job.id
+                self._active_job = job
+                self._process = None
                 await self._repository.save(job)
+                self._task = asyncio.create_task(
+                    self._prepare_and_launch(job, runtime, log_path, baseline),
+                    name=f"prepare-{job.id}",
+                )
                 return job
-
-            job.pid = process.pid
-            self._process = process
-            self._active_job_id = job.id
-            self._active_job = job
-            await self._repository.save(job)
-            self._task = asyncio.create_task(
-                self._supervise(job, process, log_path, baseline),
-                name=f"training-{job.id}",
-            )
-            return job
+            return await self._launch_now(job, runtime, log_path, baseline)
 
     async def cancel_job(self, job_id: str) -> Job:
         async with self._lock:
@@ -353,6 +350,156 @@ class JobQueueService:
                 pass
 
     # ------------------------------------------------------------------ supervision
+    async def _prepare_and_launch(
+        self,
+        job: Job,
+        runtime: RuntimeInfo,
+        log_path: Path,
+        baseline: set[str],
+    ) -> None:
+        launched = False
+        try:
+            self._append_log_lines(
+                job,
+                [
+                    "=== PREPARING MODEL FILES ===",
+                    f"Downloading missing model files for {job.preset_name}…",
+                    "",
+                ],
+            )
+            download = asyncio.create_task(
+                self._downloads.ensure_preset_downloaded(job.preset_id),
+                name=f"model-download-{job.id}",
+            )
+            while not download.done():
+                await asyncio.wait({download}, timeout=0.25)
+                if not job.cancel_requested and not self._shutting_down:
+                    continue
+                download.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await download
+                finished_at = self._clock.now_iso()
+                if self._shutting_down:
+                    job.error = "The backend stopped while this job was preparing model files."
+                    job.transition(JobStatus.INTERRUPTED, finished_at)
+                else:
+                    job.error = None
+                    job.transition(JobStatus.CANCELLED, finished_at)
+                self._append_log_lines(
+                    job,
+                    [
+                        "",
+                        f"=== {job.status.value.upper()} at {finished_at} ==="
+                        + (f" {job.error}" if job.error else ""),
+                    ],
+                )
+                await self._repository.save(job)
+                self._clear_active(job.id)
+                return
+            view = download.result()
+            if job.cancel_requested or self._shutting_down:
+                finished_at = self._clock.now_iso()
+                if self._shutting_down:
+                    job.error = "The backend stopped while this job was preparing model files."
+                    job.transition(JobStatus.INTERRUPTED, finished_at)
+                else:
+                    job.error = None
+                    job.transition(JobStatus.CANCELLED, finished_at)
+                self._append_log_lines(
+                    job,
+                    [
+                        "",
+                        f"=== {job.status.value.upper()} at {finished_at} ==="
+                        + (f" {job.error}" if job.error else ""),
+                    ],
+                )
+                await self._repository.save(job)
+                self._clear_active(job.id)
+                return
+            self._append_log_lines(
+                job,
+                [
+                    f"=== MODEL DOWNLOAD COMPLETE ({view.files_downloaded} files) ===",
+                    "",
+                ],
+            )
+            await self._launch_now(job, runtime, log_path, baseline)
+            launched = True
+        except asyncio.CancelledError:
+            if job.status == JobStatus.RUNNING:
+                finished_at = self._clock.now_iso()
+                job.error = "The backend stopped while this job was preparing model files."
+                job.transition(JobStatus.INTERRUPTED, finished_at)
+                with contextlib.suppress(Exception):
+                    await self._repository.save(job)
+                self._append_log_lines(
+                    job,
+                    ["", f"=== INTERRUPTED at {finished_at}: backend stopped ==="],
+                )
+            self._clear_active(job.id)
+            raise
+        except Exception as error:
+            if job.status == JobStatus.RUNNING:
+                finished_at = self._clock.now_iso()
+                job.error = f"Could not download model files: {error}"
+                job.transition(JobStatus.FAILED, finished_at)
+                self._append_log_lines(job, ["", f"=== FAILED at {finished_at}: {job.error} ==="])
+                with contextlib.suppress(Exception):
+                    await self._repository.save(job)
+            self._clear_active(job.id)
+        finally:
+            if not launched:
+                self._clear_active(job.id)
+
+    async def _launch_now(
+        self,
+        job: Job,
+        runtime: RuntimeInfo,
+        log_path: Path,
+        baseline: set[str],
+    ) -> Job:
+        try:
+            process = await self._launcher.launch(job.argv, runtime.working_dir, log_path)
+        except Exception as error:
+            failed_at = self._clock.now_iso()
+            job.error = f"Could not start the trainer: {error}"
+            job.transition(JobStatus.FAILED, failed_at)
+            self._append_log_lines(job, [f"=== FAILED at {failed_at}: {job.error} ==="])
+            await self._repository.save(job)
+            self._clear_active(job.id)
+            return job
+        job.pid = process.pid
+        self._process = process
+        self._active_job_id = job.id
+        self._active_job = job
+        await self._repository.save(job)
+        self._task = asyncio.create_task(
+            self._supervise(job, process, log_path, baseline),
+            name=f"training-{job.id}",
+        )
+        return job
+
+    def _clear_active(self, job_id: str) -> None:
+        if self._active_job_id == job_id and self._process is None:
+            self._active_job_id = None
+            self._active_job = None
+            self._task = None
+
+    def _needs_model_download(self, job: Job) -> bool:
+        if job.runtime_mode != "deepspeed" or not has_preset(job.preset_id):
+            return False
+        try:
+            config = tomllib.loads(job.config_toml)
+        except tomllib.TOMLDecodeError:
+            return False
+        raw_model = config.get("model")
+        if not isinstance(raw_model, dict):
+            return False
+        model = cast(dict[str, Any], raw_model)
+        return bool(
+            missing_download_paths(get_preset(job.preset_id), model, self._settings.workspace_root)
+        )
+
     async def _supervise(
         self,
         job: Job,

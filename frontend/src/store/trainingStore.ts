@@ -6,10 +6,13 @@ export function createDraftFromPreset(preset: Preset, datasetId = ''): TrainingD
     const defaults = preset.training_defaults
     const optimizer = preset.optimizer_defaults
     const adapter = preset.adapter_defaults
+    const downloadPaths = new Map(
+        preset.download_paths.map((item) => [item.field, item.path] as const)
+    )
     const model: Record<string, string> = {}
     for (const field of preset.fields) {
         if (field.kind === 'path') {
-            model[field.key] = ''
+            model[field.key] = downloadPaths.get(field.key) ?? ''
         } else {
             model[field.key] = field.default ?? ''
         }
@@ -78,7 +81,36 @@ export const useTrainingStore = create<TrainingStore>()(
         (set, get) => ({
             drafts: {},
             ensureDraft: (preset, datasetId = '') => {
-                if (get().drafts[preset.id]) return
+                const existing = get().drafts[preset.id]
+                if (existing) {
+                    const downloadPaths = new Map(
+                        preset.download_paths.map((item) => [item.field, item.path] as const)
+                    )
+                    const model = { ...existing.model }
+                    let changed = false
+                    for (const field of preset.fields) {
+                        if (
+                            field.kind === 'path' &&
+                            !(model[field.key] ?? '').trim() &&
+                            downloadPaths.has(field.key)
+                        ) {
+                            const fallback = downloadPaths.get(field.key)
+                            if (fallback) {
+                                model[field.key] = fallback
+                                changed = true
+                            }
+                        }
+                    }
+                    if (changed) {
+                        set({
+                            drafts: {
+                                ...get().drafts,
+                                [preset.id]: { ...existing, model }
+                            }
+                        })
+                    }
+                    return
+                }
                 set({
                     drafts: {
                         ...get().drafts,

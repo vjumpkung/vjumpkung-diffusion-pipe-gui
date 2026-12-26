@@ -4,6 +4,7 @@ import type {
     Dataset,
     DatasetListResponse,
     DatasetTomlResponse,
+    DownloadsOverview,
     Job,
     JobListResponse,
     PresetsResponse,
@@ -23,6 +24,7 @@ export const queryKeys = {
     jobs: ['jobs'] as const,
     jobLog: (id: string) => ['job-log', id] as const,
     outputs: (id: string) => ['jobs', id, 'outputs'] as const,
+    downloads: ['downloads'] as const,
     preview: (draft: unknown) => ['training-preview', draft] as const
 }
 
@@ -104,6 +106,22 @@ export function useResources(enabled = true) {
         queryFn: () => api.get<ResourcesResponse>('/api/system/resources'),
         enabled,
         refetchInterval: enabled ? 3_000 : false,
+        staleTime: 1_000
+    })
+}
+
+export function useDownloads(enabled = true) {
+    return useQuery({
+        queryKey: queryKeys.downloads,
+        queryFn: () => api.get<DownloadsOverview>('/api/downloads'),
+        enabled,
+        refetchInterval: (query) => {
+            const data = query.state.data as DownloadsOverview | undefined
+            const active = data?.tasks.some(
+                (task) => task.status === 'queued' || task.status === 'running'
+            )
+            return active ? 1_500 : 5_000
+        },
         staleTime: 1_000
     })
 }

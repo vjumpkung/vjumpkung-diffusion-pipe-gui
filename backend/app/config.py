@@ -72,6 +72,7 @@ class Settings(StrictModel):
     demo_step_delay: float
     version: str
     upstream_reference: str = UPSTREAM_REFERENCE
+    hf_token: str | None = None
 
     @property
     def database_root(self) -> Path:
@@ -122,4 +123,5 @@ class Settings(StrictModel):
             version=_read_version(root),
             upstream_reference=os.environ.get("DIFFUSION_PIPE_GUI_UPSTREAM_REF", "").strip()
             or UPSTREAM_REFERENCE,
+            hf_token=os.environ.get("HF_TOKEN", "").strip() or None,
         )

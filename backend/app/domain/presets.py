@@ -29,6 +29,31 @@ class ModelField(FrozenStrictModel):
     minimum: float | None = None
 
 
+class DownloadTarget(FrozenStrictModel):
+    """Maps a repository file (or the repo root) to a preset model path field."""
+
+    field: str
+    path: str = ""
+
+
+class ModelDownload(FrozenStrictModel):
+    """An official Hugging Face location used to download a preset's model files."""
+
+    label: str
+    repo: str
+    files: tuple[str, ...] = ()
+    targets: tuple[DownloadTarget, ...] = ()
+    auto_download: bool = True
+    note: str = ""
+
+
+class ModelPathDefault(FrozenStrictModel):
+    """Workspace path the GUI uses for a preset's path field on a fresh draft."""
+
+    field: str
+    path: str
+
+
 class TrainingDefaults(StrictModel):
     epochs: int
     max_steps: int | None
@@ -137,6 +162,25 @@ def _optional_number(key: str, label: str, *, help: str = "", placeholder: str =
     )
 
 
+def _download(
+    label: str,
+    repo: str,
+    *,
+    files: tuple[str, ...] = (),
+    targets: tuple[tuple[str, str], ...] = (),
+    auto_download: bool = True,
+    note: str = "",
+) -> ModelDownload:
+    return ModelDownload(
+        label=label,
+        repo=repo,
+        files=files,
+        targets=tuple(DownloadTarget(field=field, path=path) for field, path in targets),
+        auto_download=auto_download,
+        note=note,
+    )
+
+
 def _base_training(
     *,
     epochs: int = 20,
@@ -219,6 +263,7 @@ class Preset(FrozenStrictModel):
     dataset_hint: str
     tags: tuple[str, ...]
     fields: tuple[ModelField, ...]
+    downloads: tuple[ModelDownload, ...]
     model_template: dict[str, Any]
     training_defaults: TrainingDefaults
     optimizer_defaults: OptimizerDefaults
@@ -237,6 +282,7 @@ class Preset(FrozenStrictModel):
             dataset_hint=self.dataset_hint,
             tags=list(self.tags),
             fields=list(self.fields),
+            downloads=list(self.downloads),
             training_defaults=self.training_defaults.model_copy(deep=True),
             optimizer_defaults=self.optimizer_defaults.model_copy(deep=True),
             adapter_defaults=self.adapter_defaults.model_copy(deep=True),
@@ -257,6 +303,8 @@ class PresetPublic(FrozenStrictModel):
     dataset_hint: str
     tags: list[str]
     fields: list[ModelField]
+    downloads: list[ModelDownload]
+    download_paths: list[ModelPathDefault] = Field(default_factory=list)
     training_defaults: TrainingDefaults
     optimizer_defaults: OptimizerDefaults
     adapter_defaults: AdapterDefaults
@@ -289,6 +337,15 @@ _PRESETS: tuple[Preset, ...] = (
             _number("unet_lr", "UNet learning rate", "4e-5"),
             _number("text_encoder_1_lr", "Text encoder 1 LR", "2e-5"),
             _number("text_encoder_2_lr", "Text encoder 2 LR", "2e-5"),
+        ),
+        downloads=(
+            _download(
+                "Base checkpoint",
+                "stabilityai/stable-diffusion-xl-base-1.0",
+                files=("sd_xl_base_1.0.safetensors",),
+                targets=(("checkpoint_path", "sd_xl_base_1.0.safetensors"),),
+                note="The repository also has sd_xl_base_1.0_0.9vae.safetensors; point checkpoint_path at either single file.",
+            ),
         ),
         model_template={
             "type": "sdxl",
@@ -329,6 +386,14 @@ _PRESETS: tuple[Preset, ...] = (
                 help="Resolution-dependent timestep shift, matching upstream's flux_shift option.",
             ),
         ),
+        downloads=(
+            _download(
+                "Diffusers model folder",
+                "black-forest-labs/FLUX.1-dev",
+                targets=(("diffusers_path", ""),),
+                note="Gated: accept the license on Hugging Face first and use HF_TOKEN when downloading. Download the whole repository as diffusers_path.",
+            ),
+        ),
         model_template={
             "type": "flux",
             "diffusers_path": "${diffusers_path}",
@@ -366,6 +431,21 @@ _PRESETS: tuple[Preset, ...] = (
             _select("dtype", "Base dtype", _DTYPES, "bfloat16"),
             _select("transformer_dtype", "Transformer dtype", _TRANSFORMER_DTYPES, "float8"),
             _select("flux_shift", "Flux timestep shift", ["true", "false"], "true"),
+        ),
+        downloads=(
+            _download(
+                "FLUX Diffusers components",
+                "black-forest-labs/FLUX.1-dev",
+                targets=(("diffusers_path", ""),),
+                note="Gated; supplies the VAE and text encoders. Set diffusers_path to this folder.",
+            ),
+            _download(
+                "Chroma transformer",
+                "lodestones/Chroma",
+                files=("v1-v10/chroma-unlocked-v10.safetensors",),
+                targets=(("transformer_path", "v1-v10/chroma-unlocked-v10.safetensors"),),
+                note="Upstream's example uses v10; newer chroma-unlocked revisions live in the root of the same repository.",
+            ),
         ),
         model_template={
             "type": "chroma",
@@ -408,6 +488,26 @@ _PRESETS: tuple[Preset, ...] = (
             _select("dtype", "Base dtype", _DTYPES, "bfloat16"),
             _select("lumina_shift", "Lumina timestep shift", ["true", "false"], "true"),
         ),
+        downloads=(
+            _download(
+                "ComfyUI transformer, Gemma 2 encoder and VAE",
+                "Comfy-Org/Lumina-Image-2",
+                files=(
+                    "split_files/diffusion_models/lumina_2_model_bf16.safetensors",
+                    "split_files/text_encoders/gemma_2_2b_fp16.safetensors",
+                    "split_files/vae/ae.safetensors",
+                ),
+                targets=(
+                    (
+                        "transformer_path",
+                        "split_files/diffusion_models/lumina_2_model_bf16.safetensors",
+                    ),
+                    ("llm_path", "split_files/text_encoders/gemma_2_2b_fp16.safetensors"),
+                    ("vae_path", "split_files/vae/ae.safetensors"),
+                ),
+                note="ae.safetensors is the Flux VAE (the same file upstream calls flux_vae.safetensors).",
+            ),
+        ),
         model_template={
             "type": "lumina_2",
             "transformer_path": "${transformer_path}",
@@ -441,6 +541,14 @@ _PRESETS: tuple[Preset, ...] = (
             _select("transformer_dtype", "Transformer dtype", _TRANSFORMER_DTYPES, "float8"),
             _select(
                 "timestep_sample_method", "Timestep sampling", _TIMESTEP_METHODS, "logit_normal"
+            ),
+        ),
+        downloads=(
+            _download(
+                "Diffusers model folder",
+                "Qwen/Qwen-Image",
+                targets=(("diffusers_path", ""),),
+                note="Download the full repository as diffusers_path; it includes the transformer, Qwen2.5-VL text encoder and VAE.",
             ),
         ),
         model_template={
@@ -503,6 +611,33 @@ _PRESETS: tuple[Preset, ...] = (
                 "float8",
             ),
         ),
+        downloads=(
+            _download(
+                "ComfyUI Z-Image-Turbo files",
+                "Comfy-Org/Z-Image-Turbo",
+                files=(
+                    "split_files/diffusion_models/z_image_turbo_bf16.safetensors",
+                    "split_files/text_encoders/qwen_3_4b.safetensors",
+                    "split_files/vae/ae.safetensors",
+                ),
+                targets=(
+                    (
+                        "diffusion_model",
+                        "split_files/diffusion_models/z_image_turbo_bf16.safetensors",
+                    ),
+                    ("vae", "split_files/vae/ae.safetensors"),
+                    ("text_encoder_path", "split_files/text_encoders/qwen_3_4b.safetensors"),
+                ),
+                note="ae.safetensors is the Flux VAE. Non-Turbo weights are in Comfy-Org/Z-Image.",
+            ),
+            _download(
+                "Turbo training adapter (optional)",
+                "ostris/zimage_turbo_training_adapter",
+                files=("zimage_turbo_training_adapter_v1.safetensors",),
+                targets=(("merge_adapter", "zimage_turbo_training_adapter_v1.safetensors"),),
+                note="Merge this when training Z-Image-Turbo; the same repository hosts adapter v2.",
+            ),
+        ),
         model_template={
             "type": "z_image",
             "diffusion_model": "${diffusion_model}",
@@ -552,6 +687,36 @@ _PRESETS: tuple[Preset, ...] = (
             ),
             _select(
                 "timestep_sample_method", "Timestep sampling", _TIMESTEP_METHODS, "logit_normal"
+            ),
+        ),
+        downloads=(
+            _download(
+                "FLUX.2 Dev raw checkpoint",
+                "black-forest-labs/FLUX.2-dev",
+                files=("flux2-dev.safetensors",),
+                auto_download=False,
+                note="Gated; accept the license first. Use this raw single file or the ComfyUI components below as diffusion_model.",
+            ),
+            _download(
+                "ComfyUI Dev files",
+                "Comfy-Org/Flux-2-Dev",
+                files=(
+                    "split_files/diffusion_models/flux2_dev_fp8mixed.safetensors",
+                    "split_files/text_encoders/mistral_3_small_flux2_fp8.safetensors",
+                    "split_files/vae/flux2-vae.safetensors",
+                ),
+                targets=(
+                    (
+                        "diffusion_model",
+                        "split_files/diffusion_models/flux2_dev_fp8mixed.safetensors",
+                    ),
+                    ("vae", "split_files/vae/flux2-vae.safetensors"),
+                    (
+                        "text_encoder_path",
+                        "split_files/text_encoders/mistral_3_small_flux2_fp8.safetensors",
+                    ),
+                ),
+                note="Mistral Small is the Dev text encoder. Klein base uses Comfy-Org/Flux-2-Klein-4B or Comfy-Org/Flux-2-Klein-9B and a matching Qwen3 encoder; use the base, not step-distilled, weights.",
             ),
         ),
         model_template={
@@ -605,6 +770,36 @@ _PRESETS: tuple[Preset, ...] = (
                 "timestep_sample_method", "Timestep sampling", _TIMESTEP_METHODS, "logit_normal"
             ),
         ),
+        downloads=(
+            _download(
+                "ComfyUI transformer and VAE",
+                "Comfy-Org/Hunyuan-Video",
+                files=(
+                    "split_files/diffusion_models/hunyuan_video_t2v_720p_bf16.safetensors",
+                    "split_files/vae/hunyuan_video_vae_bf16.safetensors",
+                ),
+                targets=(
+                    (
+                        "transformer_path",
+                        "split_files/diffusion_models/hunyuan_video_t2v_720p_bf16.safetensors",
+                    ),
+                    ("vae_path", "split_files/vae/hunyuan_video_vae_bf16.safetensors"),
+                ),
+                note="Swap in hunyuan_video_image_to_video_720p_bf16.safetensors for I2V.",
+            ),
+            _download(
+                "LLaVA-Llama-3 text encoder",
+                "Kijai/llava-llama-3-8b-text-encoder-tokenizer",
+                targets=(("llm_path", ""),),
+                note="Download the whole repository folder and set llm_path to it.",
+            ),
+            _download(
+                "CLIP ViT-L/14 image encoder",
+                "openai/clip-vit-large-patch14",
+                targets=(("clip_path", ""),),
+                note="Download the whole repository folder and set clip_path to it.",
+            ),
+        ),
         model_template={
             "type": "hunyuan-video",
             "transformer_path": "${transformer_path}",
@@ -656,6 +851,25 @@ _PRESETS: tuple[Preset, ...] = (
                 "timestep_sample_method", "Timestep sampling", _TIMESTEP_METHODS, "logit_normal"
             ),
         ),
+        downloads=(
+            _download(
+                "Official checkpoint folder",
+                "Wan-AI/Wan2.1-T2V-1.3B",
+                targets=(("ckpt_path", ""),),
+                note="Use Wan-AI/Wan2.1-T2V-14B or Wan-AI/Wan2.1-I2V-14B-480P for larger variants. Upstream shows excluding diffusion_pytorch_model* and models_t5* when loading the transformer and UMT5 from ComfyUI files.",
+            ),
+            _download(
+                "ComfyUI transformer, UMT5 and VAE (optional)",
+                "Comfy-Org/Wan-2.1",
+                files=(
+                    "split_files/diffusion_models/wan2.1_t2v_1.3B_bf16.safetensors",
+                    "split_files/text_encoders/umt5_xxl_fp16.safetensors",
+                    "split_files/vae/wan_2.1_vae.safetensors",
+                ),
+                auto_download=False,
+                note="Optional space-saving path: still keep ckpt_path for the VAE and configs. Kijai/WanVideo_comfy hosts the wrapper files too.",
+            ),
+        ),
         model_template={
             "type": "wan",
             "ckpt_path": "${ckpt_path}",
@@ -697,6 +911,17 @@ _PRESETS: tuple[Preset, ...] = (
             _select("transformer_dtype", "Transformer dtype", _TRANSFORMER_DTYPES, "bfloat16"),
             _select(
                 "timestep_sample_method", "Timestep sampling", _TIMESTEP_METHODS, "logit_normal"
+            ),
+        ),
+        downloads=(
+            _download(
+                "LTX-Video repository",
+                "Lightricks/LTX-Video",
+                targets=(
+                    ("diffusers_path", ""),
+                    ("single_file_path", "ltx-video-2b-v0.9.1.safetensors"),
+                ),
+                note="Download the full repository as diffusers_path. single_file_path can point at ltx-video-2b-v0.9.1.safetensors or another single-file version in this repository.",
             ),
         ),
         model_template={
@@ -743,6 +968,21 @@ _PRESETS: tuple[Preset, ...] = (
                 "float8",
             ),
             _select("flux_shift", "Flux timestep shift", ["true", "false"], "false"),
+        ),
+        downloads=(
+            _download(
+                "Kontext Diffusers folder",
+                "black-forest-labs/FLUX.1-Kontext-dev",
+                targets=(("diffusers_path", ""),),
+                note="Gated; accept the license first. Use this full folder as diffusers_path, or pair FLUX.1-dev components with the Kontext transformer below.",
+            ),
+            _download(
+                "Kontext transformer (optional)",
+                "Comfy-Org/Flux-1-Kontext-Dev",
+                files=("split_files/diffusion_models/flux1-dev-kontext_fp8_scaled.safetensors",),
+                auto_download=False,
+                note="Optional transformer_path when diffusers_path is a FLUX.1-dev folder.",
+            ),
         ),
         model_template={
             "type": "flux",
@@ -811,6 +1051,28 @@ _PRESETS: tuple[Preset, ...] = (
                 "timestep_sample_method", "Timestep sampling", _TIMESTEP_METHODS, "logit_normal"
             ),
         ),
+        downloads=(
+            _download(
+                "Official A14B checkpoint folder",
+                "Wan-AI/Wan2.2-T2V-A14B",
+                targets=(
+                    ("ckpt_path", ""),
+                    ("transformer_path", "low_noise_model"),
+                ),
+                note="I2V uses Wan-AI/Wan2.2-I2V-A14B; 5B uses Wan-AI/Wan2.2-TI2V-5B. A14B has low_noise_model and high_noise_model subfolders: point transformer_path at one expert and set min_t/max_t to its window.",
+            ),
+            _download(
+                "ComfyUI expert files and UMT5 (optional)",
+                "Comfy-Org/Wan-2.2",
+                files=(
+                    "split_files/diffusion_models/wan2.2_t2v_low_noise_14B_fp16.safetensors",
+                    "split_files/diffusion_models/wan2.2_t2v_high_noise_14B_fp16.safetensors",
+                    "split_files/text_encoders/umt5_xxl_fp16.safetensors",
+                ),
+                auto_download=False,
+                note="Optional space-saving path; still keep ckpt_path for the VAE and configs. Swap in i2v_* or ti2v_5B files for other variants.",
+            ),
+        ),
         model_template={
             "type": "wan",
             "ckpt_path": "${ckpt_path}",
@@ -859,6 +1121,21 @@ _PRESETS: tuple[Preset, ...] = (
             ),
             _select(
                 "timestep_sample_method", "Timestep sampling", _TIMESTEP_METHODS, "logit_normal"
+            ),
+        ),
+        downloads=(
+            _download(
+                "Qwen-Image-Edit Diffusers folder",
+                "Qwen/Qwen-Image-Edit",
+                targets=(("diffusers_path", ""),),
+                note="Full repository as diffusers_path, or use Qwen/Qwen-Image with the edit transformer below.",
+            ),
+            _download(
+                "ComfyUI edit transformer (optional)",
+                "Comfy-Org/Qwen-Image-Edit",
+                files=("split_files/diffusion_models/qwen_image_edit_bf16.safetensors",),
+                auto_download=False,
+                note="Use a bf16 transformer; upstream notes fp8_scaled Qwen-Image weights will not work for training.",
             ),
         ),
         model_template={
@@ -918,6 +1195,28 @@ _PRESETS: tuple[Preset, ...] = (
                 "float8",
             ),
         ),
+        downloads=(
+            _download(
+                "ComfyUI transformer, VAE and encoders",
+                "Comfy-Org/Hunyuan-Image-2.1",
+                files=(
+                    "split_files/diffusion_models/hunyuanimage2.1_bf16.safetensors",
+                    "split_files/vae/hunyuan_image_2.1_vae_fp16.safetensors",
+                    "split_files/text_encoders/qwen_2.5_vl_7b.safetensors",
+                    "split_files/text_encoders/byt5_small_glyphxl_fp16.safetensors",
+                ),
+                targets=(
+                    (
+                        "transformer_path",
+                        "split_files/diffusion_models/hunyuanimage2.1_bf16.safetensors",
+                    ),
+                    ("vae_path", "split_files/vae/hunyuan_image_2.1_vae_fp16.safetensors"),
+                    ("text_encoder_path", "split_files/text_encoders/qwen_2.5_vl_7b.safetensors"),
+                    ("byt5_path", "split_files/text_encoders/byt5_small_glyphxl_fp16.safetensors"),
+                ),
+                note="The same repository hosts fp8 and distilled diffusion variants.",
+            ),
+        ),
         model_template={
             "type": "hunyuan_image",
             "transformer_path": "${transformer_path}",
@@ -972,6 +1271,34 @@ _PRESETS: tuple[Preset, ...] = (
                 "Max sequence length",
                 "768",
                 help="768 for Pony-V7; 256 for base AuraFlow.",
+            ),
+        ),
+        downloads=(
+            _download(
+                "AuraFlow v0.3 files",
+                "fal/AuraFlow-v0.3",
+                files=(
+                    "aura_flow_0.3.safetensors",
+                    "text_encoder/model.fp16.safetensors",
+                    "vae/diffusion_pytorch_model.safetensors",
+                ),
+                auto_download=False,
+                note="Transformer, UMT5 text encoder and SDXL-compatible VAE. Use max_sequence_length 256 for base AuraFlow.",
+            ),
+            _download(
+                "Pony-V7 base files",
+                "purplesmartai/pony-v7-base",
+                files=(
+                    "safetensor/pony-v7-base.safetensors",
+                    "text_encoder/model.fp16.safetensors",
+                    "vae/diffusion_pytorch_model.safetensors",
+                ),
+                targets=(
+                    ("transformer_path", "safetensor/pony-v7-base.safetensors"),
+                    ("text_encoder_path", "text_encoder/model.fp16.safetensors"),
+                    ("vae_path", "vae/diffusion_pytorch_model.safetensors"),
+                ),
+                note="Pony-V7 uses the same UMT5 and SDXL VAE components; set max_sequence_length 768.",
             ),
         ),
         model_template={
@@ -1036,6 +1363,28 @@ _PRESETS: tuple[Preset, ...] = (
                 help="Higher values may help video training; leave empty to omit.",
             ),
         ),
+        downloads=(
+            _download(
+                "ComfyUI diffusion, VAE and encoders",
+                "Comfy-Org/Hunyuan-Video-1.5",
+                files=(
+                    "split_files/diffusion_models/hunyuanvideo1.5_480p_t2v_fp16.safetensors",
+                    "split_files/vae/hunyuanvideo15_vae_fp16.safetensors",
+                    "split_files/text_encoders/qwen_2.5_vl_7b.safetensors",
+                    "split_files/text_encoders/byt5_small_glyphxl_fp16.safetensors",
+                ),
+                targets=(
+                    (
+                        "diffusion_model",
+                        "split_files/diffusion_models/hunyuanvideo1.5_480p_t2v_fp16.safetensors",
+                    ),
+                    ("vae", "split_files/vae/hunyuanvideo15_vae_fp16.safetensors"),
+                    ("text_encoder_path", "split_files/text_encoders/qwen_2.5_vl_7b.safetensors"),
+                    ("byt5_path", "split_files/text_encoders/byt5_small_glyphxl_fp16.safetensors"),
+                ),
+                note="Pick the T2V or I2V 480p/720p diffusion file that matches your data; the preset placeholder uses 480p T2V.",
+            ),
+        ),
         model_template={
             "type": "hunyuan_video_15",
             "diffusion_model": "${diffusion_model}",
@@ -1088,6 +1437,23 @@ _PRESETS: tuple[Preset, ...] = (
                 "0",
                 help="0 trains the diffusion LoRA only (more stable for small datasets). A positive value also trains the LLM adapter.",
                 minimum=0.0,
+            ),
+        ),
+        downloads=(
+            _download(
+                "ComfyUI Anima files",
+                "circlestone-labs/Anima",
+                files=(
+                    "split_files/diffusion_models/anima-preview.safetensors",
+                    "split_files/vae/qwen_image_vae.safetensors",
+                    "split_files/text_encoders/qwen_3_06b_base.safetensors",
+                ),
+                targets=(
+                    ("transformer_path", "split_files/diffusion_models/anima-preview.safetensors"),
+                    ("vae_path", "split_files/vae/qwen_image_vae.safetensors"),
+                    ("llm_path", "split_files/text_encoders/qwen_3_06b_base.safetensors"),
+                ),
+                note="Other Anima releases (base, aesthetic, turbo) are in the same repository; the preset placeholder matches anima-preview.",
             ),
         ),
         model_template={
@@ -1145,6 +1511,23 @@ _PRESETS: tuple[Preset, ...] = (
                 help="The upstream example suggests 3 for FLUX.2 VAE models.",
             ),
         ),
+        downloads=(
+            _download(
+                "ComfyUI ERNIE-Image files",
+                "Comfy-Org/ERNIE-Image",
+                files=(
+                    "diffusion_models/ernie-image.safetensors",
+                    "vae/flux2-vae.safetensors",
+                    "text_encoders/ministral-3-3b.safetensors",
+                ),
+                targets=(
+                    ("diffusion_model", "diffusion_models/ernie-image.safetensors"),
+                    ("vae", "vae/flux2-vae.safetensors"),
+                    ("text_encoder_path", "text_encoders/ministral-3-3b.safetensors"),
+                ),
+                note="The repository also has ernie-image-turbo.safetensors and a prompt enhancer.",
+            ),
+        ),
         model_template={
             "type": "ernie_image",
             "diffusion_model": "${diffusion_model}",
@@ -1198,6 +1581,27 @@ _PRESETS: tuple[Preset, ...] = (
                 help="The upstream example starts at 1; try higher values for video.",
             ),
         ),
+        downloads=(
+            _download(
+                "Diffusion model",
+                "Lightricks/LTX-2.3",
+                files=("ltx-2.3-22b-dev.safetensors",),
+                targets=(("diffusion_model", "ltx-2.3-22b-dev.safetensors"),),
+                note="Use the dev single-file checkpoint as diffusion_model; distilled variants are in the same repository.",
+            ),
+            _download(
+                "Gemma 3 12B text encoder",
+                "Comfy-Org/ltx-2",
+                files=("split_files/text_encoders/gemma_3_12B_it_fp4_mixed.safetensors",),
+                targets=(
+                    (
+                        "text_encoder",
+                        "split_files/text_encoders/gemma_3_12B_it_fp4_mixed.safetensors",
+                    ),
+                ),
+                note="Text encoder can be any safetensors weight format; fp8_scaled and full weights are in the same repository.",
+            ),
+        ),
         model_template={
             "type": "ltx2",
             "diffusion_model": "${diffusion_model}",
@@ -1249,6 +1653,23 @@ _PRESETS: tuple[Preset, ...] = (
             ),
             _number("shift", "Timestep shift", "3"),
         ),
+        downloads=(
+            _download(
+                "ComfyUI Ideogram4 files",
+                "Comfy-Org/Ideogram-4",
+                files=(
+                    "diffusion_models/ideogram4_fp8_scaled.safetensors",
+                    "vae/flux2-vae.safetensors",
+                    "text_encoders/qwen3vl_8b_fp8_scaled.safetensors",
+                ),
+                targets=(
+                    ("diffusion_model", "diffusion_models/ideogram4_fp8_scaled.safetensors"),
+                    ("vae", "vae/flux2-vae.safetensors"),
+                    ("text_encoder_path", "text_encoders/qwen3vl_8b_fp8_scaled.safetensors"),
+                ),
+                note="int8_convrot and nvfp4 variants are in the same repository.",
+            ),
+        ),
         model_template={
             "type": "ideogram4",
             "diffusion_model": "${diffusion_model}",
@@ -1298,6 +1719,23 @@ _PRESETS: tuple[Preset, ...] = (
             ),
             _select(
                 "timestep_sample_method", "Timestep sampling", _TIMESTEP_METHODS, "logit_normal"
+            ),
+        ),
+        downloads=(
+            _download(
+                "ComfyUI Krea 2 files",
+                "Comfy-Org/Krea-2",
+                files=(
+                    "diffusion_models/krea2_raw_fp8_scaled.safetensors",
+                    "vae/qwen_image_vae.safetensors",
+                    "text_encoders/qwen3vl_4b_bf16.safetensors",
+                ),
+                targets=(
+                    ("diffusion_model", "diffusion_models/krea2_raw_fp8_scaled.safetensors"),
+                    ("vae", "vae/qwen_image_vae.safetensors"),
+                    ("text_encoder_path", "text_encoders/qwen3vl_4b_bf16.safetensors"),
+                ),
+                note="bf16 and int8_convrot raw weights plus Krea-2-Turbo files are in the same repository. The preset placeholder names krea2_raw.safetensors as the diffusion path.",
             ),
         ),
         model_template={
@@ -1379,6 +1817,38 @@ _PRESETS: tuple[Preset, ...] = (
                 help="Optional adapter merged before training. Do not combine with CFG augmentation.",
             ),
         ),
+        downloads=(
+            _download(
+                "ComfyUI H3 files",
+                "Comfy-Org/MiniMax-H3",
+                files=(
+                    "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+                    "vae/minimax_h3_video_vae_fp16.safetensors",
+                    "vae/minimax_h3_audio_vae_fp32.safetensors",
+                    "text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+                ),
+                targets=(
+                    (
+                        "diffusion_model",
+                        "diffusion_models/minimax_h3_fl2va_pruned_int8_convrot.safetensors",
+                    ),
+                    ("vae", "vae/minimax_h3_video_vae_fp16.safetensors"),
+                    ("audio_vae", "vae/minimax_h3_audio_vae_fp32.safetensors"),
+                    (
+                        "text_encoder_path",
+                        "text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+                    ),
+                ),
+                note="int8 convrot is upstream's recommended quantization; other pruned and bf16 variants are in the same repository.",
+            ),
+            _download(
+                "Training adapter (optional)",
+                "ostris/minimax_h3_training_adapter",
+                files=("minimax_h3_training_adapter_v1.safetensors",),
+                targets=(("merge_adapter", "minimax_h3_training_adapter_v1.safetensors"),),
+                note="Use either CFG augmentation (the preset's cfg = 4 default) or a training adapter such as this one, not both.",
+            ),
+        ),
         model_template={
             "type": "minimax_h3",
             "diffusion_model": "${diffusion_model}",
@@ -1441,6 +1911,30 @@ _PRESETS: tuple[Preset, ...] = (
                 help="Optional adapter merged before training. Upstream recommends one to preserve the distilled model.",
             ),
         ),
+        downloads=(
+            _download(
+                "ComfyUI Qwen-Image-2.1 files",
+                "Comfy-Org/Qwen-Image-2.1",
+                files=(
+                    "diffusion_models/qwen_image_2.1_int8_convrot.safetensors",
+                    "vae/qwen_image_2.1_vae_bf16.safetensors",
+                    "text_encoders/qwen3vl_8b_int8_convrot.safetensors",
+                ),
+                targets=(
+                    ("diffusion_model", "diffusion_models/qwen_image_2.1_int8_convrot.safetensors"),
+                    ("vae", "vae/qwen_image_2.1_vae_bf16.safetensors"),
+                    ("text_encoder_path", "text_encoders/qwen3vl_8b_int8_convrot.safetensors"),
+                ),
+                note="int8 convrot is the documented baseline; bf16 weights and other encoders are in the same repository.",
+            ),
+            _download(
+                "De-distillation adapter (optional)",
+                "ostris/qwen_image_2_turbo_training_adapter",
+                files=("qwen_image_2_turbo_training_adapter_v1.safetensors",),
+                targets=(("merge_adapter", "qwen_image_2_turbo_training_adapter_v1.safetensors"),),
+                note="Upstream recommends a de-distillation adapter to preserve CFG-distilled behavior. Point merge_adapter at the downloaded file.",
+            ),
+        ),
         model_template={
             "type": "qwen_image21",
             "diffusion_model": "${diffusion_model}",
@@ -1485,6 +1979,26 @@ _PRESETS: tuple[Preset, ...] = (
                 "timestep_sample_method", "Timestep sampling", _TIMESTEP_METHODS, "logit_normal"
             ),
             _number("shift", "Timestep shift", "3"),
+        ),
+        downloads=(
+            _download(
+                "ComfyUI MOSS-Image files",
+                "Comfy-Org/MOSS-Image",
+                files=(
+                    "diffusion_models/moss_image_base_int8_convrot.safetensors",
+                    "vae/flux2-vae.safetensors",
+                    "text_encoders/qwen3.5_9b_int8_convrot.safetensors",
+                ),
+                targets=(
+                    (
+                        "diffusion_model",
+                        "diffusion_models/moss_image_base_int8_convrot.safetensors",
+                    ),
+                    ("vae", "vae/flux2-vae.safetensors"),
+                    ("text_encoder_path", "text_encoders/qwen3.5_9b_int8_convrot.safetensors"),
+                ),
+                note="The repository also hosts SFT and bf16 variants. The preset placeholder names moss_image_base_int8_convrot_attn.safetensors; pick the matching single file you download.",
+            ),
         ),
         model_template={
             "type": "moss_image",
@@ -1537,6 +2051,36 @@ _PRESETS: tuple[Preset, ...] = (
                 "timestep_sample_method", "Timestep sampling", _TIMESTEP_METHODS, "logit_normal"
             ),
         ),
+        downloads=(
+            _download(
+                "ComfyUI MiniMax-H3-Image files",
+                "Comfy-Org/MiniMax-H3-Image",
+                files=(
+                    "diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors",
+                    "vae/minimax_h3_image_vae_fp16.safetensors",
+                    "text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+                ),
+                targets=(
+                    (
+                        "diffusion_model",
+                        "diffusion_models/minimax_h3_image_pruned_int8_convrot.safetensors",
+                    ),
+                    ("vae", "vae/minimax_h3_image_vae_fp16.safetensors"),
+                    (
+                        "text_encoder_path",
+                        "text_encoders/qwen3vl_32b_minimax_h3_int8_convrot.safetensors",
+                    ),
+                ),
+                note="bf16 and nvfp4 variants are in the same repository; the video H3 VAE shares the training latent space.",
+            ),
+            _download(
+                "Undistill training LoRA",
+                "circlestone-labs/MiniMax-H3-Image-Undistill-Lora",
+                files=("minimax_h3_image_undistill_lora.safetensors",),
+                targets=(("merge_adapter", "minimax_h3_image_undistill_lora.safetensors"),),
+                note="Required by this preset; merge_adapter is mandatory for MiniMax-H3-Image.",
+            ),
+        ),
         model_template={
             "type": "minimax_h3",
             "diffusion_model": "${diffusion_model}",
@@ -1577,6 +2121,28 @@ _PRESETS: tuple[Preset, ...] = (
                 placeholder="/workspace/models/cosmos/oldt5_xxl_fp16.safetensors",
             ),
             _select("dtype", "Base dtype", _DTYPES, "bfloat16"),
+        ),
+        downloads=(
+            _download(
+                "Cosmos text2world diffusion model",
+                "nvidia/Cosmos-1.0-Diffusion-7B-Text2World",
+                files=("model.pt",),
+                targets=(("transformer_path", "model.pt"),),
+                note="Use the original model.pt transformer.",
+            ),
+            _download(
+                "Cosmos VAE and old T5 encoder",
+                "comfyanonymous/cosmos_1.0_text_encoder_and_VAE_ComfyUI",
+                files=(
+                    "vae/cosmos_cv8x8x8_1.0.safetensors",
+                    "text_encoders/oldt5_xxl_fp16.safetensors",
+                ),
+                targets=(
+                    ("vae_path", "vae/cosmos_cv8x8x8_1.0.safetensors"),
+                    ("text_encoder_path", "text_encoders/oldt5_xxl_fp16.safetensors"),
+                ),
+                note="Old T5 XXL, not the T5 used by most other models.",
+            ),
         ),
         model_template={
             "type": "cosmos",
@@ -1626,6 +2192,20 @@ _PRESETS: tuple[Preset, ...] = (
             ),
             _select("flux_shift", "Flux-style timestep shift", ["true", "false"], "false"),
         ),
+        downloads=(
+            _download(
+                "HiDream-I1-Full Diffusers folder",
+                "HiDream-ai/HiDream-I1-Full",
+                targets=(("diffusers_path", ""),),
+                note="Download the whole repository as diffusers_path. Only Full is tested upstream; Dev and Fast are distilled.",
+            ),
+            _download(
+                "Llama 3.1 8B Instruct folder",
+                "meta-llama/Llama-3.1-8B-Instruct",
+                targets=(("llama3_path", ""),),
+                note="Gated: accept the license on Hugging Face first and use HF_TOKEN. Download the whole folder as llama3_path.",
+            ),
+        ),
         model_template={
             "type": "hidream",
             "diffusers_path": "${diffusers_path}",
@@ -1664,6 +2244,14 @@ _PRESETS: tuple[Preset, ...] = (
                 "bfloat16",
             ),
             _select("flux_shift", "Flux-style timestep shift", ["false", "true"], "false"),
+        ),
+        downloads=(
+            _download(
+                "SD3.5 Medium Diffusers folder",
+                "stabilityai/stable-diffusion-3.5-medium",
+                targets=(("diffusers_path", ""),),
+                note="Also works with stabilityai/stable-diffusion-3.5-large or stabilityai/stable-diffusion-3-medium; point diffusers_path at the full Diffusers folder.",
+            ),
         ),
         model_template={
             "type": "sd3",
@@ -1713,6 +2301,28 @@ _PRESETS: tuple[Preset, ...] = (
                 help="float8_e4m3fn is documented not to work well. Use float8_e5m2 for large models when you need fp8; avoid fp8 on the 2B model if possible.",
             ),
         ),
+        downloads=(
+            _download(
+                "Cosmos-Predict2 Text2Image checkpoint",
+                "nvidia/Cosmos-Predict2-2B-Text2Image",
+                files=("model.pt",),
+                targets=(("transformer_path", "model.pt"),),
+                note="Also nvidia/Cosmos-Predict2-14B-Text2Image. Use the original model.pt transformer; T2I variants only.",
+            ),
+            _download(
+                "Wan 2.1 VAE",
+                "Comfy-Org/Wan-2.1",
+                files=("split_files/vae/wan_2.1_vae.safetensors",),
+                targets=(("vae_path", "split_files/vae/wan_2.1_vae.safetensors"),),
+            ),
+            _download(
+                "Old T5 XXL text encoder",
+                "comfyanonymous/cosmos_1.0_text_encoder_and_VAE_ComfyUI",
+                files=("text_encoders/oldt5_xxl_fp16.safetensors",),
+                targets=(("t5_path", "text_encoders/oldt5_xxl_fp16.safetensors"),),
+                note="This is the older T5 XXL used by Cosmos, not the standard T5 paired with other models.",
+            ),
+        ),
         model_template={
             "type": "cosmos_predict2",
             "transformer_path": "${transformer_path}",
@@ -1743,6 +2353,14 @@ _PRESETS: tuple[Preset, ...] = (
             ),
             _select("dtype", "Base dtype", _DTYPES, "bfloat16"),
             _select("flux_shift", "Flux-style timestep shift", ["false", "true"], "false"),
+        ),
+        downloads=(
+            _download(
+                "Diffusers model folder",
+                "OmniGen2/OmniGen2",
+                targets=(("diffusers_path", ""),),
+                note="Download the whole repository as diffusers_path; only T2I training is supported upstream.",
+            ),
         ),
         model_template={
             "type": "omnigen2",

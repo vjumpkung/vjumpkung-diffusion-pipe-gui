@@ -14,7 +14,8 @@ Diffusion Pipe GUI is a local-first web app for configuring, queueing and watchi
 
 ## Features
 
-- **Thirty curated model presets** — every model on upstream's supported-models list, from SDXL and FLUX through HiDream, Cosmos-Predict2, Qwen-Image-2.1, MOSS-Image and MiniMax-H3-Image, with model-specific fields and LoRA/full fine-tune defaults.
+- **Thirty curated model presets** — every model on upstream's supported-models list, from SDXL and FLUX through HiDream, Cosmos-Predict2, Qwen-Image-2.1, MOSS-Image and MiniMax-H3-Image, with model-specific fields, LoRA/full fine-tune defaults and official Hugging Face download locations.
+- **Model Downloads section** — every preset links to the Hugging Face repositories and files upstream expects, with a one-click background download, live progress, copyable `hf download` commands and gated-repository hints. Missing managed model files also download automatically before the first real training run.
 - **Dataset workspace** — managed folders under the workspace, upload images, videos and matching `.txt` captions (files or whole folders), edit captions beside the media, and tune resolutions, aspect-ratio buckets, frame buckets, caption prefixes and shuffle settings.
 - **Readiness before runs** — a live readiness checklist aggregates field errors, dataset warnings and runtime availability. Nothing enters the queue until the configuration is valid.
 - **Inspectable commands** — preview the exact launcher command, generated `train.toml` and `dataset.toml`. Commands are built as argument lists and launched without a shell.
@@ -22,7 +23,7 @@ Diffusion Pipe GUI is a local-first web app for configuring, queueing and watchi
 - **Live jobs console** — CPU/RAM and NVIDIA GPU/VRAM telemetry, step/epoch progress, auto-following ANSI-stripped logs, a training-config viewer, per-file downloads and a zip of the collected run folder.
 - **Advanced TOML overrides** — add any upstream option not exposed by the form; managed paths, the adapter table, `model.type`, monitoring and secret-looking keys are rejected.
 - **Local and cloud** — pywebview desktop window, browser launcher, Dockerfile for centralised CUDA/PyTorch/DeepSpeed, and RunPod/Vast.ai deployment instructions.
-- **Safe defaults** — optional password with HttpOnly SameSite=Strict sessions and global login backoff; Docker generates a random password at startup unless explicitly disabled. Writes are confined to the workspace; secrets never enter snapshots or logs.
+- **Safe defaults** — optional password with HttpOnly SameSite=Strict sessions and global login backoff; Docker generates a random password at startup unless explicitly disabled. A saved HF token is stored locally under app data, never returned by the API and never written to job snapshots or logs. Writes are confined to the workspace.
 - **Strict typed Python backend** — Pydantic v2 models with strict config, full annotations, mypy strict mode, Ruff including flake8-annotations, and a Domain-Driven Clean Architecture split.
 
 ## Screenshots
@@ -80,6 +81,62 @@ The curated presets follow upstream's [supported models documentation](https://g
 
 `*` Upstream's pinned summary table does not list Ernie-Image; this app exposes it as LoRA-only. Every preset's generated config is tested for upstream-shaped keys, typed model values and unresolved placeholders. `T2I`, `T2V`, `I2V` and `T2VA` mean text-to-image, text-to-video, image-to-video and text-to-video-plus-audio. See [Training reference](docs/training.md) for field semantics, edit-dataset/Cosmos notes and full fine-tune/caching/resume behavior.
 
+## Model downloads
+
+The in-app **Downloads** section links every preset to its official Hugging Face repositories and expected file names. Use **Download model** to fetch the required files in the background with live progress, or copy a manual `hf download` command. Downloads go under `<workspace>/models/<preset_id>/<repo>/...`, complete files are skipped on retry, and fresh training drafts default to those workspace paths.
+
+If you start a real training run before downloading, missing managed model files are downloaded automatically (the job shows `PREPARING MODEL FILES` in its log) before the trainer launches. You can watch or pre-fetch the same download from the Downloads page. Gated repositories such as FLUX, FLUX.2, Llama 3.1 and HiDream need you to accept the license on Hugging Face and configure an HF token in **Settings** or via `HF_TOKEN` in the environment. A token saved in Settings overrides the environment value; it is stored locally at `<data_root>/settings.json` and is never returned by the API or written to snapshots/logs.
+
+```bash
+pip install -U "huggingface_hub[cli]"
+
+# Download a full repository (Diffusers folders, checkpoint folders)
+hf download <repo> --local-dir models/<folder>
+
+# Download specific files (ComfyUI single-file components)
+hf download <repo> path/to/file.safetensors --local-dir models/<folder>
+
+# Gated repositories: accept the license, then authenticate
+export HF_TOKEN=hf_...
+```
+
+`huggingface-cli download` is the older alias for `hf download`. Download locations are also available from [`GET /api/presets`](docs/api.md) as each preset's `downloads` and `download_paths` lists; background download tasks use [`GET/POST /api/downloads`](docs/api.md), and the detailed component table lives in the [Training reference](docs/training.md#model-downloads).
+
+| Preset | Official Hugging Face download locations |
+|---|---|
+| SDXL | [stabilityai/stable-diffusion-xl-base-1.0](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0) (`sd_xl_base_1.0.safetensors`) |
+| FLUX.1 | [black-forest-labs/FLUX.1-dev](https://huggingface.co/black-forest-labs/FLUX.1-dev) (Diffusers folder, gated) |
+| Chroma | [lodestones/Chroma](https://huggingface.co/lodestones/Chroma) (Chroma transformer) + [black-forest-labs/FLUX.1-dev](https://huggingface.co/black-forest-labs/FLUX.1-dev) (FLUX components, gated) |
+| Lumina Image 2.0 | [Comfy-Org/Lumina-Image-2](https://huggingface.co/Comfy-Org/Lumina-Image-2) |
+| Qwen-Image | [Qwen/Qwen-Image](https://huggingface.co/Qwen/Qwen-Image) (Diffusers folder) |
+| Z-Image | [Comfy-Org/Z-Image-Turbo](https://huggingface.co/Comfy-Org/Z-Image-Turbo) + [ostris/zimage_turbo_training_adapter](https://huggingface.co/ostris/zimage_turbo_training_adapter) (optional adapter) |
+| FLUX.2 (Dev & Klein) | [black-forest-labs/FLUX.2-dev](https://huggingface.co/black-forest-labs/FLUX.2-dev), [Comfy-Org/Flux-2-Dev](https://huggingface.co/Comfy-Org/Flux-2-Dev), [Comfy-Org/Flux-2-Klein-4B](https://huggingface.co/Comfy-Org/Flux-2-Klein-4B), [Comfy-Org/Flux-2-Klein-9B](https://huggingface.co/Comfy-Org/Flux-2-Klein-9B) |
+| HunyuanVideo | [Comfy-Org/Hunyuan-Video](https://huggingface.co/Comfy-Org/Hunyuan-Video) + [Kijai/llava-llama-3-8b-text-encoder-tokenizer](https://huggingface.co/Kijai/llava-llama-3-8b-text-encoder-tokenizer) + [openai/clip-vit-large-patch14](https://huggingface.co/openai/clip-vit-large-patch14) |
+| Wan 2.1 | [Wan-AI/Wan2.1-T2V-1.3B](https://huggingface.co/Wan-AI/Wan2.1-T2V-1.3B) (or `Wan-AI/Wan2.1-T2V-14B`, `Wan-AI/Wan2.1-I2V-14B-480P`) + [Comfy-Org/Wan-2.1](https://huggingface.co/Comfy-Org/Wan-2.1) (optional ComfyUI files) |
+| LTX-Video | [Lightricks/LTX-Video](https://huggingface.co/Lightricks/LTX-Video) (Diffusers folder and single-file checkpoints) |
+| Flux Kontext | [black-forest-labs/FLUX.1-Kontext-dev](https://huggingface.co/black-forest-labs/FLUX.1-Kontext-dev) (Diffusers folder, gated) + [Comfy-Org/Flux-1-Kontext-Dev](https://huggingface.co/Comfy-Org/Flux-1-Kontext-Dev) (optional transformer) |
+| Wan 2.2 | [Wan-AI/Wan2.2-T2V-A14B](https://huggingface.co/Wan-AI/Wan2.2-T2V-A14B) (or `Wan-AI/Wan2.2-I2V-A14B`, `Wan-AI/Wan2.2-TI2V-5B`) + [Comfy-Org/Wan-2.2](https://huggingface.co/Comfy-Org/Wan-2.2) (optional ComfyUI files) |
+| Qwen-Image-Edit | [Qwen/Qwen-Image-Edit](https://huggingface.co/Qwen/Qwen-Image-Edit) (Diffusers folder) + [Comfy-Org/Qwen-Image-Edit](https://huggingface.co/Comfy-Org/Qwen-Image-Edit) (optional bf16 transformer) |
+| HunyuanImage-2.1 | [Comfy-Org/Hunyuan-Image-2.1](https://huggingface.co/Comfy-Org/Hunyuan-Image-2.1) |
+| AuraFlow | [fal/AuraFlow-v0.3](https://huggingface.co/fal/AuraFlow-v0.3) + [purplesmartai/pony-v7-base](https://huggingface.co/purplesmartai/pony-v7-base) |
+| HunyuanVideo-1.5 | [Comfy-Org/Hunyuan-Video-1.5](https://huggingface.co/Comfy-Org/Hunyuan-Video-1.5) |
+| Anima | [circlestone-labs/Anima](https://huggingface.co/circlestone-labs/Anima) |
+| Ernie-Image | [Comfy-Org/ERNIE-Image](https://huggingface.co/Comfy-Org/ERNIE-Image) |
+| LTX 2.3 | [Lightricks/LTX-2.3](https://huggingface.co/Lightricks/LTX-2.3) (diffusion model) + [Comfy-Org/ltx-2](https://huggingface.co/Comfy-Org/ltx-2) (Gemma 3 text encoder) |
+| Ideogram4 | [Comfy-Org/Ideogram-4](https://huggingface.co/Comfy-Org/Ideogram-4) |
+| Krea 2 | [Comfy-Org/Krea-2](https://huggingface.co/Comfy-Org/Krea-2) |
+| MiniMax H3 | [Comfy-Org/MiniMax-H3](https://huggingface.co/Comfy-Org/MiniMax-H3) + [ostris/minimax_h3_training_adapter](https://huggingface.co/ostris/minimax_h3_training_adapter) (optional adapter) |
+| Qwen-Image-2.1 | [Comfy-Org/Qwen-Image-2.1](https://huggingface.co/Comfy-Org/Qwen-Image-2.1) + [ostris/qwen_image_2_turbo_training_adapter](https://huggingface.co/ostris/qwen_image_2_turbo_training_adapter) (optional adapter) |
+| MOSS-Image | [Comfy-Org/MOSS-Image](https://huggingface.co/Comfy-Org/MOSS-Image) |
+| MiniMax-H3-Image | [Comfy-Org/MiniMax-H3-Image](https://huggingface.co/Comfy-Org/MiniMax-H3-Image) + [circlestone-labs/MiniMax-H3-Image-Undistill-Lora](https://huggingface.co/circlestone-labs/MiniMax-H3-Image-Undistill-Lora) |
+| Cosmos | [nvidia/Cosmos-1.0-Diffusion-7B-Text2World](https://huggingface.co/nvidia/Cosmos-1.0-Diffusion-7B-Text2World) + [comfyanonymous/cosmos_1.0_text_encoder_and_VAE_ComfyUI](https://huggingface.co/comfyanonymous/cosmos_1.0_text_encoder_and_VAE_ComfyUI) |
+| HiDream | [HiDream-ai/HiDream-I1-Full](https://huggingface.co/HiDream-ai/HiDream-I1-Full) + [meta-llama/Llama-3.1-8B-Instruct](https://huggingface.co/meta-llama/Llama-3.1-8B-Instruct) (gated) |
+| Stable Diffusion 3 | [stabilityai/stable-diffusion-3.5-medium](https://huggingface.co/stabilityai/stable-diffusion-3.5-medium) (also `stable-diffusion-3.5-large`, `stable-diffusion-3-medium`) |
+| Cosmos-Predict2 | [nvidia/Cosmos-Predict2-2B-Text2Image](https://huggingface.co/nvidia/Cosmos-Predict2-2B-Text2Image) (or `nvidia/Cosmos-Predict2-14B-Text2Image`) + [Comfy-Org/Wan-2.1](https://huggingface.co/Comfy-Org/Wan-2.1) (VAE) + [comfyanonymous/cosmos_1.0_text_encoder_and_VAE_ComfyUI](https://huggingface.co/comfyanonymous/cosmos_1.0_text_encoder_and_VAE_ComfyUI) (old T5) |
+| OmniGen2 | [OmniGen2/OmniGen2](https://huggingface.co/OmniGen2/OmniGen2) (Diffusers folder) |
+
+Files, repository notes and `hf download` commands for each preset are listed in the app's **Downloads** section and in [docs/training.md](docs/training.md#model-downloads).
+
 ## Quick start
 
 ### Option A — Local real training (Linux or WSL 2)
@@ -95,7 +152,7 @@ bash run.sh                 # pywebview desktop window
 bash run.sh --browser       # browser at http://127.0.0.1:8000
 ```
 
-[`scripts/install.sh`](scripts/install.sh) installs the backend (with the desktop extra), builds the frontend, clones upstream diffusion-pipe with submodules into `diffusion-pipe/`, creates its Python 3.12 virtualenv, installs PyTorch 2.9.0 (cu128), `requirements.txt`, and optionally compiles Flash Attention when `INSTALL_FLASH_ATTN=1`. You supply model weights yourself. If the upstream environment is incomplete, the in-app readiness check explains what is missing instead of letting a doomed job start.
+[`scripts/install.sh`](scripts/install.sh) installs the backend (with the desktop extra), builds the frontend, clones upstream diffusion-pipe with submodules into `diffusion-pipe/`, creates its Python 3.12 virtualenv, installs PyTorch 2.9.0 (cu128), `requirements.txt`, and optionally compiles Flash Attention when `INSTALL_FLASH_ATTN=1`. Save an HF token in **Settings** (or export `HF_TOKEN`), then fetch weights from the **Downloads** page or start a real run and let missing managed files download automatically. If the upstream environment is incomplete, the in-app readiness check explains what is missing instead of letting a doomed job start.
 
 ### Option B — Windows GUI and labelled demo
 
@@ -175,7 +232,7 @@ Keep exactly **one worker**: the queue lives in this process. Keep the backend b
 
 ## Configuration
 
-All configuration comes from environment variables at startup. Settings are read-only in the UI; restart after changing them.
+Runtime configuration comes from environment variables at startup; restart the backend after changing those values. The Hugging Face token is the exception: it can be saved or cleared from the Settings page immediately. A token saved in Settings takes precedence over the environment fallback.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -189,6 +246,7 @@ All configuration comes from environment variables at startup. Settings are read
 | `DIFFUSION_PIPE_GUI_ALLOW_NO_AUTH` | `0` | Docker entrypoint opt-out from password generation/authentication |
 | `DIFFUSION_PIPE_GUI_COOKIE_SECURE` | `0` | Set `1` when the browser reaches the app over direct HTTPS |
 | `DIFFUSION_PIPE_GUI_MAX_UPLOAD_BYTES` | `536870912` (512 MB) | Per-file upload limit |
+| `HF_TOKEN` | unset | Fallback Hugging Face token for gated model downloads and real training runs; saved Settings tokens take precedence |
 | `DIFFUSION_PIPE_GUI_DEMO_STEP_DELAY` | `0.12` | Seconds between simulated steps (demo only) |
 | `DIFFUSION_PIPE_GUI_WEB_DIR` | `<repo>/backend/web` | Built SPA directory |
 | `DIFFUSION_PIPE_GUI_PORT` | `8000` | Preferred browser-launcher port; falls back to a free port |
@@ -201,14 +259,17 @@ Local development with no password binds to `127.0.0.1` and is open. When `DIFFU
 
 The Docker entrypoint generates and prints a random password at each container start unless `DIFFUSION_PIPE_GUI_ALLOW_NO_AUTH=1`. Do not rely on plain HTTP for remote access; terminate TLS at your provider/proxy. Collaborators who can reach the GUI can start jobs and manage workspace files.
 
+The HF token saved in Settings is kept in `<data_root>/settings.json` (mode `0600` where supported). It is passed to model downloads and child training processes as `HF_TOKEN`, but is never displayed again by the API, logged, or snapshotted into `train.toml`/`dataset.toml`. Keep the workspace/data volume private and protect the GUI with a password when shared.
+
 ## Architecture at a glance
 
 ```text
 backend/app/
   domain/          strict Pydantic entities, errors, preset catalogue, path policies, ports
-  application/     use cases, DTOs, training builder, dataset service, job queue, auth
-  infrastructure/  JSON adapters, local dataset store, TOML codec, DeepSpeed/demo launcher,
-                   runtime detection, psutil/nvidia-smi monitor
+  application/     use cases, DTOs, training builder, dataset service, job queue, auth,
+                   HF token and background model-download services
+  infrastructure/  JSON adapters, local dataset/token stores, TOML codec, Hugging Face
+                   downloader, DeepSpeed/demo launcher, runtime detection, resource monitor
   presentation/    FastAPI routers, strict HTTP schemas, auth/Fetch-Metadata middleware, SPA serving
   container.py     composition root (Pydantic typed service graph)
   factory.py       FastAPI app factory and lifespan
@@ -220,7 +281,7 @@ frontend/src/
   store/           Zustand UI/router state, training drafts, toasts
   hooks/           theme sync, debounce, offset-based polling log hook
   components/      highlighter-notebook UI primitives, layout, dataset editor, job log
-  pages/           Training, Datasets, Jobs, Deploy, Settings, About, Login
+  pages/           Training, Datasets, Jobs, Deploy, Downloads, Settings, About, Login
 ```
 
 - Dependencies point inward: presentation → application → domain; infrastructure implements domain ports and is wired only in the composition root.
@@ -266,7 +327,7 @@ The backend suite runs against temporary workspaces and covers domain policies, 
 
 ## Scope and limitations
 
-- No model downloads, dataset auto-captioning, TensorBoard embedding, W&B UI, multi-user roles or multi-worker queue. W&B API keys are not accepted by the form/overrides; keep secrets out of TOML.
+- Model downloads are limited to the official Hugging Face repositories catalogued per preset (manual download, Downloads page button, or automatic missing-file fetch before a real run); there is no arbitrary URL installer. Also absent: dataset auto-captioning, TensorBoard embedding, W&B UI, multi-user roles and multi-worker queue. W&B API keys are not accepted by the form/overrides; keep secrets out of TOML.
 - All 30 upstream model entries have presets, but edit-specific target/control datasets (`control_path`) are not yet exposed by the managed dataset editor. Edit-capable presets train on standard image + caption data; Cosmos fixed `size_buckets` are supported through the dataset editor's Advanced dataset TOML overrides. MiniMax H3's audio-video (T2VA) path needs the required audio VAE and audio-bearing data; managed media folders accept video files and paired captions, while per-directory audio/mask options remain upstream-level features.
 - Datasets are managed flat folders (no nested subdirectories inside a folder); duplicates of the same filename overwrite. Videos are uploaded and paired with captions, but previews show a placeholder rather than decoding the video.
 - The dataset editor exposes common upstream options; more advanced per-directory or eval configuration belongs in TOML overrides and upstream docs.

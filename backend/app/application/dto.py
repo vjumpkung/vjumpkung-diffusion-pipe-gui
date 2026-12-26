@@ -286,6 +286,43 @@ class SystemStatus(FrozenStrictModel):
     upstream: UpstreamInfo
     auth_required: bool
     authenticated: bool
+    hf_token_configured: bool
+    hf_token_source: Literal["settings", "environment", "none"]
+
+
+class HFTokenStatus(FrozenStrictModel):
+    configured: bool
+    source: Literal["settings", "environment", "none"]
+
+
+class DownloadTaskView(FrozenStrictModel):
+    id: str
+    preset_id: str
+    preset_name: str
+    status: Literal["queued", "running", "completed", "failed"]
+    destination: str
+    downloaded_bytes: int
+    total_bytes: int | None
+    files_downloaded: int
+    files_total: int
+    current_file: str | None
+    error: str | None
+    created_at: str
+    started_at: str | None
+    finished_at: str | None
+
+
+class PresetDownloadStatus(FrozenStrictModel):
+    preset_id: str
+    downloaded: bool
+    files_total: int
+    files_existing: int
+    destination: str
+
+
+class DownloadsOverview(FrozenStrictModel):
+    tasks: list[DownloadTaskView]
+    presets: list[PresetDownloadStatus]
 
 
 class SystemResources(FrozenStrictModel):

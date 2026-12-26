@@ -559,6 +559,20 @@ export function TrainingPage() {
                                 )
                             })}
                         </div>
+                        <div className="flex flex-col gap-2.5 rounded-xl bg-note-bg px-3.5 py-3 text-[0.8125rem] leading-relaxed sm:flex-row sm:items-center sm:justify-between">
+                            <span>
+                                Need {preset.name} weights? Official Hugging Face locations and
+                                copyable download commands live in Downloads. Missing files download
+                                automatically before the first real run.
+                            </span>
+                            <button
+                                type="button"
+                                className="btn btn-sm shrink-0 self-start sm:self-auto"
+                                onClick={() => go('downloads')}
+                            >
+                                Model downloads
+                            </button>
+                        </div>
                     </Card>
 
                     <Card

@@ -7,15 +7,19 @@ from pydantic import BaseModel, ConfigDict
 from .application.services.auth_service import AuthService
 from .application.services.dataset_renderer import DatasetTomlRenderer
 from .application.services.dataset_service import DatasetService
+from .application.services.hf_token_service import HFTokenService
 from .application.services.job_queue import JobQueueService
 from .application.services.log_parser import TrainingLogParser
+from .application.services.model_downloads import ModelDownloadService
 from .application.services.system_service import SystemService
 from .application.services.training_builder import TrainingConfigBuilder
 from .application.services.training_service import TrainingService
 from .config import Settings
 from .infrastructure.common import SystemClock, UuidGenerator
+from .infrastructure.downloads.hf_downloader import HuggingFaceDownloader
 from .infrastructure.persistence.job_repository import JsonJobRepository
 from .infrastructure.persistence.local_dataset_store import LocalDatasetStore
+from .infrastructure.persistence.local_token_store import LocalHFTokenStore
 from .infrastructure.runtime.runtime import (
     LocalProcessLauncher,
     RuntimeDetectionService,
@@ -41,6 +45,10 @@ class AppContainer(BaseModel):
     dataset_store: LocalDatasetStore
     renderer: DatasetTomlRenderer
     builder: TrainingConfigBuilder
+    token_store: LocalHFTokenStore
+    hf_token: HFTokenService
+    downloader: HuggingFaceDownloader
+    downloads: ModelDownloadService
     runtime_inspector: RuntimeDetectionService
     launcher: LocalProcessLauncher
     log_parser: TrainingLogParser
@@ -63,8 +71,12 @@ class AppContainer(BaseModel):
         )
         renderer = DatasetTomlRenderer(codec)
         builder = TrainingConfigBuilder(settings, codec, renderer)
+        token_store = LocalHFTokenStore(settings.data_root / "settings.json")
+        hf_token = HFTokenService(settings, token_store)
+        downloader = HuggingFaceDownloader()
+        downloads = ModelDownloadService(settings, ids, clock, hf_token, downloader)
         runtime_inspector = RuntimeDetectionService(settings)
-        launcher = LocalProcessLauncher(settings)
+        launcher = LocalProcessLauncher(settings, hf_token)
         log_parser = TrainingLogParser()
         queue = JobQueueService(
             settings=settings,
@@ -74,6 +86,7 @@ class AppContainer(BaseModel):
             launcher=launcher,
             builder=builder,
             log_parser=log_parser,
+            downloads=downloads,
         )
         datasets = DatasetService(
             store=dataset_store,
@@ -93,7 +106,7 @@ class AppContainer(BaseModel):
             builder=builder,
         )
         monitor = PsutilSystemMonitor(clock)
-        system = SystemService(settings, runtime_inspector, monitor)
+        system = SystemService(settings, runtime_inspector, monitor, hf_token)
         auth = AuthService(settings.password)
         return cls(
             settings=settings,
@@ -104,6 +117,10 @@ class AppContainer(BaseModel):
             dataset_store=dataset_store,
             renderer=renderer,
             builder=builder,
+            token_store=token_store,
+            hf_token=hf_token,
+            downloader=downloader,
+            downloads=downloads,
             runtime_inspector=runtime_inspector,
             launcher=launcher,
             log_parser=log_parser,

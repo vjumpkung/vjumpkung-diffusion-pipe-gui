@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ...config import Settings
 from ...domain.entities import RuntimeInfo
+from ...domain.ports import HFTokenProvider
 
 
 def _signal_process_group(pid: int, sig: int) -> None:
@@ -111,15 +112,20 @@ class SubprocessTraining:
 class LocalProcessLauncher:
     """Starts training in a new process group without invoking a shell."""
 
-    def __init__(self, settings: Settings) -> None:
+    def __init__(self, settings: Settings, token_provider: HFTokenProvider | None = None) -> None:
         self._settings: Settings = settings
+        self._token_provider: HFTokenProvider | None = token_provider
         self._environment: dict[str, str] = dict(os.environ)
         self._environment.pop("DIFFUSION_PIPE_GUI_PASSWORD", None)
+        self._environment.pop("HF_TOKEN", None)
         self._environment["PYTHONUNBUFFERED"] = "1"
 
     async def launch(self, argv: list[str], cwd: str, log_path: Path) -> SubprocessTraining:
         _ = log_path  # The supervisor writes logs; the child only emits to stdout/stderr.
         environment = dict(self._environment)
+        token = self._token_provider.token() if self._token_provider is not None else None
+        if token:
+            environment["HF_TOKEN"] = token
         if self._settings.runtime_mode == "demo":
             environment["DIFFUSION_PIPE_GUI_DEMO_STEP_DELAY"] = str(self._settings.demo_step_delay)
         if os.name == "nt":

@@ -6,6 +6,7 @@ import { useThemeSync } from '@/hooks/useThemeSync'
 import { AboutPage } from '@/pages/AboutPage'
 import { DatasetsPage } from '@/pages/DatasetsPage'
 import { DeployPage } from '@/pages/DeployPage'
+import { DownloadsPage } from '@/pages/DownloadsPage'
 import { JobsPage } from '@/pages/JobsPage'
 import { LoginPage } from '@/pages/LoginPage'
 import { SettingsPage } from '@/pages/SettingsPage'
@@ -68,6 +69,8 @@ function CurrentPage() {
             return <JobsPage />
         case 'deploy':
             return <DeployPage />
+        case 'downloads':
+            return <DownloadsPage />
         case 'settings':
             return <SettingsPage />
         case 'about':

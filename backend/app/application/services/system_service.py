@@ -14,6 +14,7 @@ from ..dto import (
     SystemStatus,
     UpstreamInfo,
 )
+from .hf_token_service import HFTokenService
 
 
 class RuntimeView(FrozenStrictModel):
@@ -30,10 +31,12 @@ class SystemService:
         settings: Settings,
         runtime_inspector: RuntimeInspector,
         monitor: SystemMonitor,
+        token_service: HFTokenService,
     ) -> None:
         self._settings: Settings = settings
         self._runtime_inspector: RuntimeInspector = runtime_inspector
         self._monitor: SystemMonitor = monitor
+        self._tokens: HFTokenService = token_service
         self._desktop: bool = False
 
     @property
@@ -52,6 +55,7 @@ class SystemService:
             datasets=str(self._settings.workspace_root / "datasets"),
             training_runs=str(self._settings.workspace_root / "training_runs"),
         )
+        token = self._tokens.status()
         return SystemStatus(
             version=self._settings.version,
             runtime=runtime,
@@ -64,6 +68,8 @@ class SystemService:
             ),
             auth_required=self.auth_required,
             authenticated=authenticated,
+            hf_token_configured=token.configured,
+            hf_token_source=token.source,
         )
 
     async def resources(self) -> ResourceView:

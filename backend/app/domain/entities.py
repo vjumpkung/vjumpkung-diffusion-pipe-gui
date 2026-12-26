@@ -240,3 +240,13 @@ class SystemSnapshot(FrozenStrictModel):
     ram_used_bytes: int = Field(ge=0)
     gpus: list[GpuSample] = Field(default_factory=list)
     gpu_error: str | None = None
+
+
+class DownloadProgress(FrozenStrictModel):
+    """Progress reported by a model downloader while streaming files."""
+
+    downloaded_bytes: int = Field(default=0, ge=0)
+    total_bytes: int | None = Field(default=None, ge=0)
+    files_downloaded: int = Field(default=0, ge=0)
+    files_total: int | None = Field(default=None, ge=0)
+    current_file: str | None = None

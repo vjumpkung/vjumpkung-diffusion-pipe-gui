@@ -1,4 +1,4 @@
-export type Page = 'training' | 'datasets' | 'jobs' | 'deploy' | 'settings' | 'about'
+export type Page = 'training' | 'datasets' | 'jobs' | 'deploy' | 'downloads' | 'settings' | 'about'
 
 export type StreamStatus = 'idle' | 'loading' | 'success' | 'error'
 
@@ -42,6 +42,13 @@ export interface UpstreamInfo {
     installed_commit: string | null
 }
 
+export type HFTokenSource = 'settings' | 'environment' | 'none'
+
+export interface HFTokenStatus {
+    configured: boolean
+    source: HFTokenSource
+}
+
 export interface SystemStatus {
     version: string
     runtime: RuntimeInfo
@@ -50,6 +57,8 @@ export interface SystemStatus {
     upstream: UpstreamInfo
     auth_required: boolean
     authenticated: boolean
+    hf_token_configured: boolean
+    hf_token_source: HFTokenSource
 }
 
 export interface GpuSample {
@@ -90,6 +99,25 @@ export interface ModelField {
     default: string | null
     options: string[]
     minimum?: number | null
+}
+
+export interface ModelDownload {
+    label: string
+    repo: string
+    files: string[]
+    targets: DownloadTarget[]
+    auto_download: boolean
+    note: string
+}
+
+export interface DownloadTarget {
+    field: string
+    path: string
+}
+
+export interface ModelPathDefault {
+    field: string
+    path: string
 }
 
 export interface TrainingDefaults {
@@ -140,6 +168,8 @@ export interface Preset {
     dataset_hint: string
     tags: string[]
     fields: ModelField[]
+    downloads: ModelDownload[]
+    download_paths: ModelPathDefault[]
     training_defaults: TrainingDefaults
     optimizer_defaults: OptimizerDefaults
     adapter_defaults: AdapterDefaults
@@ -398,6 +428,42 @@ export interface OutputListing {
     total_size: number
     count: number
     available: boolean
+}
+
+export type DownloadTaskStatus = 'queued' | 'running' | 'completed' | 'failed'
+
+export interface DownloadTask {
+    id: string
+    preset_id: string
+    preset_name: string
+    status: DownloadTaskStatus
+    destination: string
+    downloaded_bytes: number
+    total_bytes: number | null
+    files_downloaded: number
+    files_total: number
+    current_file: string | null
+    error: string | null
+    created_at: string
+    started_at: string | null
+    finished_at: string | null
+}
+
+export interface PresetDownloadStatus {
+    preset_id: string
+    downloaded: boolean
+    files_total: number
+    files_existing: number
+    destination: string
+}
+
+export interface DownloadsOverview {
+    tasks: DownloadTask[]
+    presets: PresetDownloadStatus[]
+}
+
+export interface DownloadStartResponse {
+    task: DownloadTask
 }
 
 export interface ApiErrorBody {

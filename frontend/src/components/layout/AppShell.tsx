@@ -8,6 +8,7 @@ import { useUiStore } from '@/store/uiStore'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
     Database,
+    Download,
     Info,
     LogOut,
     Menu,
@@ -25,6 +26,7 @@ const secondaryNav: Array<{ page: Page; label: string; icon: typeof Database }> 
     { page: 'datasets', label: 'Datasets', icon: Database },
     { page: 'jobs', label: 'Jobs', icon: SquareTerminal },
     { page: 'deploy', label: 'Deploy', icon: Rocket },
+    { page: 'downloads', label: 'Downloads', icon: Download },
     { page: 'settings', label: 'Settings', icon: Settings },
     { page: 'about', label: 'About', icon: Info }
 ]

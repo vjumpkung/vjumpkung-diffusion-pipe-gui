@@ -73,6 +73,7 @@ interface TextFieldProps {
     className?: string
     maxLength?: number
     autoComplete?: string
+    type?: 'text' | 'password'
 }
 
 export function TextField({
@@ -88,7 +89,8 @@ export function TextField({
     disabled = false,
     className,
     maxLength,
-    autoComplete
+    autoComplete,
+    type = 'text'
 }: TextFieldProps) {
     return (
         <FieldFrame
@@ -101,7 +103,7 @@ export function TextField({
         >
             <input
                 id={id}
-                type="text"
+                type={type}
                 className={cx('field-input', mono && 'font-mono text-[0.8125rem]')}
                 value={value}
                 onChange={(event) => onChange(event.target.value)}

@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
-from .entities import Dataset, DatasetOptions, Job, RuntimeInfo, SystemSnapshot
+from .entities import Dataset, DatasetOptions, DownloadProgress, Job, RuntimeInfo, SystemSnapshot
 
 
 @runtime_checkable
@@ -127,3 +127,29 @@ class RuntimeInspector(Protocol):
 
 class SystemMonitor(Protocol):
     def snapshot(self) -> SystemSnapshot: ...
+
+
+class HFTokenStore(Protocol):
+    """Persists the user-provided Hugging Face token outside job snapshots."""
+
+    def load(self) -> str | None: ...
+
+    def save(self, token: str | None) -> None: ...
+
+
+class HFTokenProvider(Protocol):
+    def token(self) -> str | None: ...
+
+
+class ModelDownloader(Protocol):
+    """Downloads repository files into a local directory without exposing tokens in logs."""
+
+    async def download_repository(
+        self,
+        *,
+        repo: str,
+        files: Sequence[str],
+        destination: Path,
+        token: str | None,
+        on_progress: Callable[[DownloadProgress], None],
+    ) -> None: ...

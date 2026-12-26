@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from ..application.dto import DatasetSummary, SystemStatus
+from ..application.dto import DatasetSummary, DownloadTaskView, SystemStatus
 from ..application.dto import TrainingPreview as TrainingPreviewOut
 from ..domain.base import FrozenStrictModel, StrictModel
 from ..domain.entities import (
@@ -35,6 +35,18 @@ class AuthStatusOut(FrozenStrictModel):
 
 class PresetListOut(FrozenStrictModel):
     presets: list[PresetPublic]
+
+
+class HfTokenIn(StrictModel):
+    token: str
+
+
+class DownloadStartIn(StrictModel):
+    preset_id: str
+
+
+class DownloadStartOut(FrozenStrictModel):
+    task: DownloadTaskView
 
 
 class JobOut(FrozenStrictModel):
@@ -179,7 +191,10 @@ __all__ = [
     "DatasetListOut",
     "DatasetOut",
     "DatasetTomlOut",
+    "DownloadStartIn",
+    "DownloadStartOut",
     "HealthOut",
+    "HfTokenIn",
     "JobListOut",
     "JobOut",
     "LoginIn",

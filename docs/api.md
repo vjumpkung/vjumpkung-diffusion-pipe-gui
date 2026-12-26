@@ -22,12 +22,23 @@ When `DIFFUSION_PIPE_GUI_PASSWORD` is unset and auth is not required, all `/api`
 | Method | Path | Response |
 |---|---|---|
 | `GET` | `/api/health` | `{status: "ok"}` |
-| `GET` | `/api/system/status` | System status: version, runtime (`mode`, `ready`, `problem`, `hint`, paths, commit, description), workspace/data/job/dataset/training paths, limits, upstream pin, auth flags. |
+| `GET` | `/api/system/status` | System status: version, runtime (`mode`, `ready`, `problem`, `hint`, paths, commit, description), workspace/data/job/dataset/training paths, limits, upstream pin, auth flags, `hf_token_configured` and `hf_token_source` (`settings`, `environment` or `none`). The token value is never returned. |
 | `GET` | `/api/system/runtime` | `{runtime: RuntimeInfo}` |
 | `GET` | `/api/system/resources` | `{resources: {captured_at, cpu_percent, cpu_logical_cores, cpu_physical_cores, ram_total_bytes, ram_used_bytes, gpus: [{index,name,utilization_percent,memory_used_bytes,memory_total_bytes,temperature_c}], gpu_error}}` |
-| `GET` | `/api/presets` | `{presets: [{id,name,model_type,summary,media_kind,supports_lora,supports_full_finetune,output_format,dataset_hint,tags,fields,training_defaults,optimizer_defaults,adapter_defaults}]}` |
+| `GET` | `/api/presets` | `{presets: [{id,name,model_type,summary,media_kind,supports_lora,supports_full_finetune,output_format,dataset_hint,tags,fields,downloads,download_paths,training_defaults,optimizer_defaults,adapter_defaults}]}`. Each `downloads` item is `{label,repo,files:[string],targets:[{field,path}],auto_download,note}` with a Hugging Face repository id (`repo`), expected file paths (`files`, empty when the whole repository is needed), mapping from model path fields to downloaded files/repo roots and whether the built-in downloader fetches it automatically. `download_paths` is `[{field,path}]` with the workspace paths fresh training drafts use for that preset. |
 
 `GET /api/system/status` and resources may be polled. The frontend polls status every 15 s, resources every 3 s on the Jobs page, and jobs/logs/outputs as described below.
+
+## Settings and model downloads
+
+| Method | Path | Body / response |
+|---|---|---|
+| `PUT` | `/api/settings/hf-token` | `{token: string}` → `{configured: bool, source}` where `source` is `settings`, `environment` or `none`. Saves/overrides the Hugging Face token locally; rejects empty, whitespace-containing or overlong tokens with `422` (`field: "token"`). The value is never returned by any endpoint. |
+| `DELETE` | `/api/settings/hf-token` | No body → `204`. Clears the saved token and falls back to the startup `HF_TOKEN` environment value, if any. |
+| `GET` | `/api/downloads` | `{tasks: [{id,preset_id,preset_name,status,destination,downloaded_bytes,total_bytes,files_downloaded,files_total,current_file,error,created_at,started_at,finished_at}], presets: [{preset_id,downloaded,files_total,files_existing,destination}]}`. Tasks are newest first and live in memory; `presets` reflects whether each preset's managed workspace targets exist. |
+| `POST` | `/api/downloads` | `202 {task}`. Body `{preset_id}`. Starts a background download of that preset's auto-download Hugging Face repositories into `<workspace>/models/<preset_id>/<repo>/...`; if an active task for the preset already exists, that task is returned. Existing complete files are skipped; errors are surfaced on the task without exposing the token. Unknown presets return `404`. |
+
+Downloads use the token saved in Settings first, then `HF_TOKEN` from the backend environment. The downloader writes files atomically through `.part` files, preserves repository-relative paths, and runs in the single backend process; restarting the backend cancels in-flight tasks (already downloaded files remain and are skipped on retry). Frontend polling uses 1.5 s while a download task is active and 5 s otherwise.
 
 ## Training preview and queueing
 
@@ -58,7 +69,7 @@ Form fields are nullable in the API so incomplete input can be previewed. `model
 
 Readiness checks: `job_name`, `dataset`, `model`, `output`, `training`, `runtime`, `config`. The runtime check reports the demo runtime description in demo mode. Errors carry field keys such as `name`, `dataset_id`, `output_folder`, `model.checkpoint_path`, `training.pipeline_stages`, `launch.num_gpus`, `launch.resume_mode`, `adapter.rank`, `optimizer.lr`, `optimizer.betas`, `optimizer.gradient_release`, `overrides_toml`, `runtime`.
 
-Validation highlights: `num_gpus` must be divisible by `pipeline_stages`; `blocks_to_swap > 0` requires LoRA and one pipeline stage; gradient release is AdamW8bitKahan-only and requires `pipeline_stages == num_gpus`; full fine-tune must be supported by the preset; specific resume requires an existing checkpoint folder; latest resume requires at least one existing run folder. Overrides reject `output_dir`, `dataset`, `adapter`, `monitoring`, `model.type` and secret-looking keys, and must parse as TOML.
+Validation highlights: `num_gpus` must be divisible by `pipeline_stages`; `blocks_to_swap > 0` requires LoRA and one pipeline stage; gradient release is AdamW8bitKahan-only and requires `pipeline_stages == num_gpus`; full fine-tune must be supported by the preset; specific resume requires an existing checkpoint folder; latest resume requires at least one existing run folder. In the `deepspeed` runtime, an empty required model path (or a missing path that matches a preset download target) resolves to its managed workspace target; a `model` warning notes that missing files will download automatically before the run starts. Paths with no managed target still fail existence validation. Overrides reject `output_dir`, `dataset`, `adapter`, `monitoring`, `model.type` and secret-looking keys, and must parse as TOML.
 
 ## Jobs and queue
 
@@ -67,7 +78,7 @@ A Job resource contains: `id,name,preset_id,preset_name,model_type,adapter_mode,
 | Method | Path | Behaviour |
 |---|---|---|
 | `GET` | `/api/jobs` | `{jobs: [...]}` newest first by `created_at`. Frontend polls active queues every 1.4 s and idle every 5 s. |
-| `POST` | `/api/queue/start` | `202 {job}`. Under a lock, rejects `409` if a job is running, runtime is not ready or the queue is empty. Claims the oldest queued run, writes snapshots, launches the trainer and starts supervision. |
+| `POST` | `/api/queue/start` | `202 {job}`. Under a lock, rejects `409` if a job is running, runtime is not ready or the queue is empty. Claims the oldest queued run, writes snapshots, and starts supervision. In the `deepspeed` runtime, if the job config references missing managed model files, the job enters `running` and downloads them first (`PREPARING MODEL FILES` / `MODEL DOWNLOAD COMPLETE` in the log) before launching the trainer; download failure marks the job `failed`. |
 | `GET` | `/api/jobs/{id}` | Job resource; `404` if missing. |
 | `POST` | `/api/jobs/{id}/cancel` | `200` Job resource. Queued → `cancelled` immediately. Running → sets `cancel_requested`, terminates the process tree and awaits supervision; typical result is `cancelled`. Terminal jobs return `409`. |
 | `POST` | `/api/jobs/{id}/retry` | `202 {job}`. Only `failed`, `cancelled` or `interrupted` jobs. Creates a new queued job named `<old> (retry)` with a new id/job folder and copied configs; never mutates the old job. |
@@ -77,7 +88,7 @@ A Job resource contains: `id,name,preset_id,preset_name,model_type,adapter_mode,
 | `GET` | `/api/jobs/{id}/files?path=<relative>` | Streams a file from the job's run folder with `Content-Disposition` download. Rejects absolute/`..` paths and paths resolving outside the run folder (`404`). |
 | `GET` | `/api/jobs/{id}/download` | Streams a zip of all listed output files; `404` when no outputs exist. The temporary archive is removed after the response. |
 
-While running, the supervisor writes the queue/start/end header and each ANSI-stripped stdout/stderr line to `jobs/<id>/job.log`. Step/epoch/loss updates are extracted from DeepSpeed-style (`step=…`, `Started new epoch:` …) and simulator (`[Step 0001/0010] epoch=1 loss=…`) lines and saved at most every ~0.4 s. A failure message contains the exit code plus the last error-looking line. Ctrl-C/shutdown or backend restart marks a running job `interrupted` with a retry hint. `startup` recovery converts persisted `running` jobs to `interrupted`.
+While running, the supervisor writes the queue/start/end header and each ANSI-stripped stdout/stderr line to `jobs/<id>/job.log`. Jobs that need model files log a preparation header, wait for the shared download task, and then launch the trainer under the same supervision task. Step/epoch/loss updates are extracted from DeepSpeed-style (`step=…`, `Started new epoch:` …) and simulator (`[Step 0001/0010] epoch=1 loss=…`) lines and saved at most every ~0.4 s. A failure message contains the exit code plus the last error-looking line. Ctrl-C/shutdown or backend restart marks a running job `interrupted` with a retry hint; cancelling during preparation marks it `cancelled`. `startup` recovery converts persisted `running` jobs to `interrupted`.
 
 ### Queue state
 

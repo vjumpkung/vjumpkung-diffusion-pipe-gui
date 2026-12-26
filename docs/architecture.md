@@ -12,7 +12,7 @@ presentation (FastAPI)  ──►  application (use cases)  ──►  domain (e
 
 - **Domain** has no FastAPI, filesystem, subprocess or Pydantic-settings concerns. Its models use strict Pydantic config; its services are pure path/name policies; its ports are `typing.Protocol` interfaces.
 - **Application** orchestrates use cases through ports. It does not import FastAPI or infrastructure modules. Request/response objects, readiness checks, validation issues, previews, log chunks and outputs are Pydantic models in `application/dto.py`.
-- **Infrastructure** implements the ports (`JsonJobRepository`, `LocalDatasetStore`, `TomlKitCodec`, `RuntimeDetectionService`, `LocalProcessLauncher`, `PsutilSystemMonitor`). These are the only classes that touch disk, processes or host telemetry.
+- **Infrastructure** implements the ports (`JsonJobRepository`, `LocalDatasetStore`, `LocalHFTokenStore`, `TomlKitCodec`, `HuggingFaceDownloader`, `RuntimeDetectionService`, `LocalProcessLauncher`, `PsutilSystemMonitor`). These are the only classes that touch disk, network, processes or host telemetry.
 - **Presentation** owns HTTP: Pydantic request/response schemas, thin routers, middleware, exception-to-status mapping and static SPA serving. It maps domain entities into `presentation/schemas.py` objects.
 - **Composition root** — `container.py` constructs the concrete graph; `factory.py` wires routers, middleware and lifespan. Domain, policy, use-case and API tests live in `backend/tests/`.
 
@@ -29,7 +29,7 @@ All persisted/transferred data objects are Pydantic v2 `BaseModel` subclasses:
 | `Settings` | Strict Pydantic config with resolved `Path` values | Startup environment resolution and directory creation. |
 | `TrainingRequest`, `TrainingValues`, `AdapterValues`, `OptimizerValues`, `LaunchValues`, `DatasetCreateInput`, etc. | Strict input models | Typed API/form contracts; optional fields let preview report problems as readiness errors instead of raw 422s for incomplete forms. |
 
-`validate_assignment=True` means an entity cannot be silently put into an invalid state (for example a negative step count or unknown literal). Services such as `TrainingConfigBuilder`, `JobQueueService`, `TrainingService`, `DatasetService`, `AuthService` and `SystemService` are classes with annotated `__init__` dependencies and annotated methods; state lives on the object, not in module globals. Only genuinely dynamic TOML maps are `dict[str, Any]`, confined to the codec/builder boundary where TOML syntax demands it. Exceptions remain typed exception classes; protocols/ports remain Protocols by design.
+`validate_assignment=True` means an entity cannot be silently put into an invalid state (for example a negative step count or unknown literal). Services such as `TrainingConfigBuilder`, `JobQueueService`, `TrainingService`, `DatasetService`, `AuthService`, `HFTokenService`, `ModelDownloadService` and `SystemService` are classes with annotated `__init__` dependencies and annotated methods; state lives on the object, not in module globals. Only genuinely dynamic TOML maps are `dict[str, Any]`, confined to the codec/builder boundary where TOML syntax demands it. Exceptions remain typed exception classes; protocols/ports remain Protocols by design.
 
 Static checks:
 
@@ -67,6 +67,7 @@ RUNNING ──exit non-zero──► FAILED
 - `domain/presets.py` defines 30 immutable Pydantic `Preset` objects covering every entry in upstream's supported-models list, with typed `ModelField`s, nested model templates with `${key}` / `${key?}` placeholders, `TrainingDefaults`, `OptimizerDefaults` and `AdapterDefaults`.
 - Per-preset template tricks (such as Z-Image's `text_encoders` list or FLUX.2's list of encoder tables) live beside the preset, not in the UI. The frontend renders whatever typed fields the API returns.
 - `TrainingConfigBuilder` converts form string values into typed TOML scalars (`float`, `bool`, string), resolves optional placeholders, removes empty optional arrays, validates and deep-merges TOML overrides.
+- Preset downloads also carry `DownloadTarget`s mapping repository files or roots to model path fields. `model_assets.py` derives deterministic workspace paths (`<workspace>/models/<preset_id>/<repo>/...`); in the `deepspeed` runtime missing/empty required paths with a managed target resolve to those paths, and fresh drafts default to them.
 - Model paths are kept as absolute POSIX paths when given as such, even when previewed on a Windows host. Relative paths resolve against the diffusion-pipe checkout.
 
 ## Ports and adapters
@@ -80,6 +81,8 @@ RUNNING ──exit non-zero──► FAILED
 | `RuntimeInspector` | `RuntimeDetectionService` | Read-only environment probe; detects Linux vs native Windows, checkout, Python, launcher; caches upstream `git rev-parse --short HEAD` |
 | `RuntimeLauncher` / `RunningTraining` | `LocalProcessLauncher` / `SubprocessTraining` | `asyncio.create_subprocess_exec`; no shell; new session/process group; streaming log reads by chunks; cross-platform tree termination |
 | `SystemMonitor` | `PsutilSystemMonitor` | CPU/RAM via `psutil`; NVIDIA telemetry via `nvidia-smi --query-gpu`, gracefully reports absence |
+| `HFTokenStore` / `HFTokenProvider` | `LocalHFTokenStore` / `HFTokenService` | Local JSON token persistence under `data_root/settings.json`; environment `HF_TOKEN` fallback; saved token overrides env |
+| `ModelDownloader` | `HuggingFaceDownloader` | Standard-library streaming downloads from official Hugging Face repos with `.part` atomic writes, existing-file skip and token header; never logs tokens |
 | `BinaryStream` | `UploadFile.file` / `io.BytesIO` | Runtime-checkable protocol accepted by `UploadItem` |
 
 ### Why a demo runtime exists
@@ -111,8 +114,11 @@ POST /api/training/jobs (202)
 JobQueueService.enqueue() → write data/jobs/<id>/{train.toml,dataset.toml,job.log}, repository.add
    │
 POST /api/queue/start (202) → JobQueueService.start_next()
-   │ under lock: guard active job + runtime, pick oldest queued by (created_at,id)
-   │ transition RUNNING, write snapshots, launch process
+    │ under lock: guard active job + runtime, pick oldest queued by (created_at,id)
+    │ transition RUNNING, write snapshots
+    │ if deepspeed job references missing managed model files:
+    │   log PREPARING MODEL FILES, wait on ModelDownloadService, then launch
+    │ else launch immediately
    ▼
 _supervise() task: stream stdout/stderr → strip ANSI → log file + incremental log API;
                     parse step/epoch/loss → throttled repo saves;
@@ -126,11 +132,13 @@ TanStack Query polls jobs every 1.4 s while work is active (5 s when idle), logs
 
 ```text
 <workspace>/
+  models/<preset_id>/<repo>/...  managed in-app downloads (skipped when complete)
   datasets/library/<dataset_id>/<folder_id>/  media + paired <stem>.txt captions
   training_runs/<user output folder>/<timestamped upstream run dir>/...
   .diffusion-pipe-gui/
     jobs.json            queue + job snapshots (config TOML, dataset TOML, argv, status, progress)
     datasets.json        dataset/folder metadata (media is rescanned from disk)
+    settings.json        saved Hugging Face token (never returned or logged)
     jobs/<job_id>/
       train.toml         exact bytes written with LF; snapshot used by the job
       dataset.toml       snapshot of the rendered dataset config

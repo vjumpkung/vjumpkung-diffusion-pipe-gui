@@ -22,7 +22,7 @@ export class ApiError extends Error {
 }
 
 type RequestOptions = {
-    method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'
+    method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
     body?: unknown
     formData?: FormData
     signal?: AbortSignal
@@ -107,6 +107,9 @@ export const api = {
     },
     post<T>(path: string, body: unknown): Promise<T> {
         return request<T>(path, { method: 'POST', body })
+    },
+    put<T>(path: string, body: unknown): Promise<T> {
+        return request<T>(path, { method: 'PUT', body })
     },
     patch<T>(path: string, body: unknown): Promise<T> {
         return request<T>(path, { method: 'PATCH', body })

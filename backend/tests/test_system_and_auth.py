@@ -103,6 +103,20 @@ async def test_presets_catalogue_is_complete(client: httpx.AsyncClient) -> None:
         assert preset["supports_lora"] is True
         assert preset["training_defaults"]["epochs"] >= 1
         assert preset["optimizer_defaults"]["type"]
+        assert preset["downloads"], preset["id"]
+        for download in preset["downloads"]:
+            assert download["label"].strip()
+            assert download["repo"].count("/") == 1, (preset["id"], download["repo"])
+            assert " " not in download["repo"]
+            assert isinstance(download["files"], list)
+            assert isinstance(download["targets"], list)
+            assert isinstance(download["auto_download"], bool)
+            assert isinstance(download["note"], str)
+        assert preset["download_paths"], preset["id"]
+        field_keys = {field["key"] for field in preset["fields"]}
+        for default_path in preset["download_paths"]:
+            assert default_path["field"] in field_keys
+            assert default_path["path"]
         field_keys = {field["key"] for field in preset["fields"]}
         for field in preset["fields"]:
             if field["kind"] == "select" or (field["kind"] == "number" and field["required"]):
@@ -121,6 +135,12 @@ async def test_presets_catalogue_is_complete(client: httpx.AsyncClient) -> None:
     assert by_id["qwen_image21"]["supports_full_finetune"] is True
     assert by_id["minimax_h3_image"]["supports_full_finetune"] is True
     assert by_id["flux2"]["media_kind"] == "image"
+    assert by_id["flux"]["downloads"][0]["repo"] == "black-forest-labs/FLUX.1-dev"
+    assert by_id["qwen_image"]["downloads"][0]["repo"] == "Qwen/Qwen-Image"
+    assert by_id["z_image"]["downloads"][1]["repo"] == "ostris/zimage_turbo_training_adapter"
+    assert by_id["minimax_h3_image"]["downloads"][1]["repo"] == (
+        "circlestone-labs/MiniMax-H3-Image-Undistill-Lora"
+    )
     z_image_fields = {field["key"]: field for field in by_id["z_image"]["fields"]}
     assert z_image_fields["merge_adapter"]["required"] is False
 

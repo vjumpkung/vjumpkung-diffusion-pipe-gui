@@ -27,7 +27,8 @@ from .domain.errors import (
     UploadTooLargeError,
     ValidationError,
 )
-from .presentation.routes import auth, datasets, jobs, presets, system, training
+from .presentation.routes import auth, datasets, downloads, jobs, presets, system, training
+from .presentation.routes import settings as settings_routes
 from .presentation.security import AuthMiddleware, FetchMetadataMiddleware
 from .presentation.static import SpaStaticFiles
 
@@ -44,6 +45,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         await container.queue.shutdown()
+        await container.downloads.shutdown()
 
 
 async def _domain_error_handler(request: Request, exc: Exception) -> Response:
@@ -98,6 +100,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(system.router)
     app.include_router(auth.router)
     app.include_router(presets.router)
+    app.include_router(settings_routes.router)
+    app.include_router(downloads.router)
     app.include_router(datasets.router)
     app.include_router(training.router)
     app.include_router(jobs.router)
