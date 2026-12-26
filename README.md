@@ -193,6 +193,12 @@ The seed script defaults to `workspace/`; pass `--workspace` and `--data` if you
 ### Option D — Docker / cloud GPU (RunPod, Vast.ai)
 
 ```bash
+docker pull ghcr.io/vjumpkung/vjumpkung-diffusion-pipe-gui:latest
+```
+
+Or build and push your own:
+
+```bash
 docker build -f docker/Dockerfile -t diffusion-pipe-gui:latest .
 docker tag diffusion-pipe-gui:latest <registry>/diffusion-pipe-gui:latest
 docker push <registry>/diffusion-pipe-gui:latest

@@ -2,7 +2,7 @@
 
 The repository ships one image for NVIDIA GPU hosts. It contains the built React SPA, the FastAPI backend, upstream diffusion-pipe at a pinned commit, a Python 3.12 virtualenv with PyTorch 2.9.0 (cu128) and diffusion-pipe's requirements, including DeepSpeed. No model weights are baked in.
 
-You build and push the image to a registry your GPU provider can pull from. The project does not assume or reserve a published image path.
+The `docker` GitHub Actions workflow publishes the image to `ghcr.io/vjumpkung/vjumpkung-diffusion-pipe-gui`. You can also build it yourself and push it to any registry your GPU provider can pull from.
 
 ## What is inside the image
 
@@ -17,6 +17,14 @@ You build and push the image to a registry your GPU provider can pull from. The 
 | Persistent paths | `/workspace` mounted as a volume; app data at `/workspace/.diffusion-pipe-gui`; HF cache at `/workspace/.cache/huggingface` |
 
 The image installs `ffmpeg` and common library dependencies for media and Pillow/ImageIO. Flash Attention is optional and only built with `--build-arg INSTALL_FLASH_ATTN=1` because it compiles against PyTorch and the target GPU architecture.
+
+## Published image
+
+The `docker` workflow publishes `ghcr.io/vjumpkung/vjumpkung-diffusion-pipe-gui` with the tags `:<VERSION>` and `:latest`, for `linux/amd64`, without Flash Attention.
+
+It runs when a push to `main` changes `VERSION`, which must be `X.Y.Z`. To force a rebuild, use **Actions → docker → Run workflow** on `main`, or `gh workflow run docker.yml --ref main`. This replaces the current version tag and `latest`.
+
+A new GHCR package is private until its visibility is changed. Until then, hosts need registry credentials to pull it.
 
 ## Build and push
 
