@@ -128,7 +128,7 @@ class LocalProcessLauncher:
             environment["HF_TOKEN"] = token
         if self._settings.runtime_mode == "demo":
             environment["DIFFUSION_PIPE_GUI_DEMO_STEP_DELAY"] = str(self._settings.demo_step_delay)
-        if os.name == "nt":
+        if sys.platform == "win32":
             process = await asyncio.create_subprocess_exec(
                 *argv,
                 cwd=cwd,
