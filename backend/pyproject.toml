@@ -1,0 +1,63 @@
+[project]
+name = "diffusion-pipe-gui-backend"
+version = "0.1.0"
+description = "FastAPI backend for Diffusion Pipe GUI, structured as a Clean Architecture modular monolith."
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115,<1",
+    "uvicorn[standard]>=0.34,<1",
+    "pydantic>=2.10,<3",
+    "psutil>=6,<8",
+    "tomli-w>=1.2,<2",
+    "python-multipart>=0.0.20,<1",
+]
+
+[project.optional-dependencies]
+desktop = ["pywebview>=5.3,<7"]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3,<10",
+    "pytest-asyncio>=0.25,<2",
+    "httpx>=0.28,<1",
+    "ruff>=0.11,<1",
+    "mypy>=1.15,<2",
+    "types-psutil>=7,<8",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "ANN"]
+ignore = ["B008", "ANN401", "RUF001"]
+
+[tool.ruff.lint.per-file-ignores]
+"app/infrastructure/runtime/simulate_train.py" = ["E501"]
+"app/domain/presets.py" = ["E501"]
+"tests/*" = ["ANN", "S101"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+disallow_any_generics = true
+warn_unreachable = true
+no_implicit_reexport = true
+
+[[tool.mypy.overrides]]
+module = ["tomli_w", "webview"]
+ignore_missing_imports = true
