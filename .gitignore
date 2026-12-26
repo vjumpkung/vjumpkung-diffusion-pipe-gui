@@ -1,0 +1,35 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+backend/.venv/
+backend/data/
+backend/web/
+*.egg-info/
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Runtime workspaces and upstream checkout
+diffusion-pipe/
+workspace/
+*.log
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+
+# Test and editor output
+test-results/
+playwright-report/
+tmp/
+.impeccable/
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
