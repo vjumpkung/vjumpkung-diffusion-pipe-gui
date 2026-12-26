@@ -153,8 +153,9 @@ export function DeployPage() {
                     <p className="max-w-[48rem] text-sm leading-relaxed text-muted-foreground">
                         The image pins the upstream diffusion-pipe commit, installs CUDA-ready
                         PyTorch and DeepSpeed in its own virtualenv, builds this interface, and
-                        listens on port 8000. Build and push it to your own registry first; this
-                        repository does not assume a published image path.
+                        listens on port 8000. The repository&apos;s docker workflow publishes it to
+                        ghcr.io/vjumpkung/vjumpkung-diffusion-pipe-gui; you can also build and push
+                        it to your own registry.
                     </p>
                 </div>
                 <div className="mt-5">
