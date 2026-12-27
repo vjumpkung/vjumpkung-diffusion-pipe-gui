@@ -60,7 +60,7 @@ RUNNING ──exit non-zero──► FAILED
 - `Dataset` owns `DatasetOptions` and one or more `DatasetFolder`s. Each folder is backed by `workspace/datasets/library/<dataset_id>/<folder_id>`.
 - Filesystem media is the source of truth. The metadata index (`data_root/datasets.json`) stores dataset/folder configuration; hydrated `Dataset` objects scan their folders and pair each media file with `<stem>.txt`.
 - `MediaFile` carries `kind` (`image`/`video`), byte size, caption text or `None`, and `has_caption`.
-- `DatasetService` validates names, unique dataset/folder names, options ranges, caption length and uploads. `LocalDatasetStore.save_uploads()` validates each uploaded name, copies in bounded chunks to temporary files, enforces the per-file byte limit, pairs captions by stem, and only then `os.replace`s files into place. Partial temp files are removed on failure.
+- `DatasetService` validates names, unique dataset/folder names, options ranges, caption length and uploads. `LocalDatasetStore.save_uploads()` skips unsupported or unsafe file names, rejects case-insensitive duplicates, copies in bounded chunks to temporary files, enforces the per-file byte limit, pairs captions by stem (case-insensitively, including caption-only updates for existing media), and only then `os.replace`s files into place. Partial temp files are removed on failure. The upload route parses the multipart form without Starlette's default 1000-file cap; the dataset editor sends files one request at a time and shows progress.
 
 ### Preset catalogue
 
