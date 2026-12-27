@@ -261,7 +261,7 @@ Secrets are therefore rejected even though upstream supports W&B fields; this ve
 Defaults are starting points, not guarantees. VRAM depends on the base model, rank, sequence/frame buckets, resolution, optimizer, quantization, block swapping and pipeline setup. Warnings in upstream docs matter:
 
 - Native Windows DeepSpeed training is not supported; use WSL 2, Linux or Docker.
-- Some models require Flash Attention; the Docker/local installer leaves it optional because it compiles against PyTorch and GPU architecture.
+- Some models require Flash Attention. The Docker image installs Flash Attention 2.8.3 by default from the official prebuilt wheel (Python 3.12, PyTorch 2.9.0+cu130, Ampere/Ada/Hopper/Blackwell GPUs) without compiling; pass `--build-arg INSTALL_FLASH_ATTN=0` to omit it. The local installer keeps it optional and compiles it against your installed PyTorch when `INSTALL_FLASH_ATTN=1`.
 - Full fine-tuning is documented only for some families and needs much more VRAM and disk.
 - Upstream occasionally changes latent caching or model loading; regenerate caches after updating if its release notes ask you to.
 - Model downloads, licenses and gated-repository access are your responsibility. The in-app Downloads section lists each preset's official Hugging Face repositories and files, and real runs auto-download missing managed targets before launch; if a download fails or a custom path is wrong, the job fails visibly in the Live log and the GUI never fabricates success for real runs.

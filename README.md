@@ -204,7 +204,7 @@ docker tag diffusion-pipe-gui:latest <registry>/diffusion-pipe-gui:latest
 docker push <registry>/diffusion-pipe-gui:latest
 ```
 
-Then create a GPU pod/instance with that image:
+On Runpod, you can launch from the [Diffusion Pipe GUI template](https://console.runpod.io/hub/template/w8kr5hfo99?ref=6h6f9kga) instead of configuring the pod by hand. To deploy manually (Runpod or Vast.ai), use these settings:
 
 | Setting | Value |
 |---|---|
@@ -224,7 +224,7 @@ docker run --rm --gpus all -p 8000:8000 -p 8888:8888 \
   <registry>/diffusion-pipe-gui:latest
 ```
 
-The image builds from `nvidia/cuda:12.8.1-devel-ubuntu24.04`, installs PyTorch cu128/DeepSpeed, upstream diffusion-pipe and JupyterLab in `/opt/diffusion-pipe`, serves the built SPA from the backend, and uses a single uvicorn worker. JupyterLab starts on port `8888` with `/workspace` as its root. When `JUPYTER_TOKEN` is unset, the entrypoint generates one and prints it in the container log alongside the GUI password. See [Cloud deployment](docs/cloud.md) for the complete RunPod/Vast.ai checklist, password and token behavior, pinning a different upstream commit and troubleshooting.
+The image builds from `nvidia/cuda:13.0.3-devel-ubuntu24.04`, installs PyTorch 2.9.0+cu130/DeepSpeed, upstream diffusion-pipe and JupyterLab in `/opt/diffusion-pipe`, and installs Flash Attention 2.8.3 by default from the official prebuilt wheel for CUDA 13 (no compiling); pass `--build-arg INSTALL_FLASH_ATTN=0` to omit it. It serves the built SPA from the backend and uses a single uvicorn worker. The CUDA 13 image needs an NVIDIA driver that supports CUDA 13.0 (580.65.06 or newer on Linux); the local installer described above still uses cu128. JupyterLab starts on port `8888` with `/workspace` as its root. When `JUPYTER_TOKEN` is unset, the entrypoint generates one and prints it in the container log alongside the GUI password. See [Cloud deployment](docs/cloud.md) for the complete RunPod/Vast.ai checklist, password and token behavior, pinning a different upstream commit and troubleshooting.
 
 ## Running the backend manually
 

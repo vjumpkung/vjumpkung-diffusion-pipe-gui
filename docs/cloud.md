@@ -1,6 +1,6 @@
 # Cloud GPU deployment: Runpod, Vast.ai and Docker
 
-The repository ships one image for NVIDIA GPU hosts. It contains the built React SPA, the FastAPI backend, JupyterLab, upstream diffusion-pipe at a pinned commit, and a Python 3.12 virtualenv with PyTorch 2.9.0 (cu128), diffusion-pipe's requirements and DeepSpeed. No model weights are baked in.
+The repository ships one image for NVIDIA GPU hosts. It contains the built React SPA, the FastAPI backend, JupyterLab, upstream diffusion-pipe at a pinned commit, and a Python 3.12 virtualenv with PyTorch 2.9.0 (cu130), Flash Attention 2.8.3 (prebuilt wheel), diffusion-pipe's requirements and DeepSpeed. No model weights are baked in.
 
 The `docker` GitHub Actions workflow publishes the image to `ghcr.io/vjumpkung/vjumpkung-diffusion-pipe-gui`. You can also build it yourself and push it to any registry your GPU provider can pull from.
 
@@ -8,20 +8,22 @@ The `docker` GitHub Actions workflow publishes the image to `ghcr.io/vjumpkung/v
 
 | Layer | Detail |
 |---|---|
-| Base | `nvidia/cuda:12.8.1-devel-ubuntu24.04` (devel includes `nvcc`, needed by DeepSpeed and optional Flash Attention) |
+| Base | `nvidia/cuda:13.0.3-devel-ubuntu24.04` (devel includes `nvcc`, needed by DeepSpeed kernels; Flash Attention comes from a prebuilt wheel) |
 | Frontend build stage | `node:24-slim`, pnpm 12.31.0, Vite build output copied to `/opt/app/backend/web` |
 | Diffusion-pipe | `/opt/diffusion-pipe`, checked out at `fa36dccb1c5cd0b9f70303a63d1670809b1fff2c` by default, submodules initialised |
-| Python for training | `/opt/diffusion-pipe/.venv` (Python 3.12), PyTorch 2.9.0+cu128 / torchvision 0.24.0 / torchaudio 2.9.0, then `requirements.txt` and JupyterLab 4.7.0 |
+| Python for training | `/opt/diffusion-pipe/.venv` (Python 3.12), PyTorch 2.9.0+cu130 / torchvision 0.24.0 / torchaudio 2.9.0, then `requirements.txt`, JupyterLab 4.7.0 and Flash Attention 2.8.3 from the official prebuilt wheel |
 | JupyterLab | Runs from the training virtualenv on port `8888`, so notebooks and terminals can import PyTorch and diffusion-pipe packages; its root is `/workspace` and it requires a token |
 | Backend | `/opt/app/backend/.venv` with production dependencies; uvicorn on port `8000`, one worker |
 | Entrypoint | `tini -- /start.sh`, which checks the runtime, handles GUI password and JupyterLab token generation, starts JupyterLab and execs uvicorn |
 | Persistent paths | `/workspace` mounted as a volume; notebooks and terminals start there; app data at `/workspace/.diffusion-pipe-gui`; HF cache at `/workspace/.cache/huggingface` |
 
-The image installs `ffmpeg` and common library dependencies for media and Pillow/ImageIO. Flash Attention is optional and only built with `--build-arg INSTALL_FLASH_ATTN=1` because it compiles against PyTorch and the target GPU architecture.
+The image installs `ffmpeg` and common library dependencies for media and Pillow/ImageIO. Flash Attention 2.8.3 is installed by default from the official Dao-AILab prebuilt wheel `flash_attn-2.8.3+cu13torch2.9cxx11abiTRUE-cp312-cp312-linux_x86_64.whl` (CUDA 13.0, PyTorch 2.9, CPython 3.12, x86_64). The Dockerfile pins the release URL, verifies the wheel's SHA256 before installing it and then imports it to assert the version, so no compiler or `nvcc` is involved. Pass `--build-arg INSTALL_FLASH_ATTN=0` to omit it.
+
+The wheel ships kernels for `sm_80`, `sm_90`, `sm_100` and `sm_120`: Ampere (A100, A10, A30, RTX 30 series), Ada (L4, L40S, RTX 40 series), Hopper (H100/H200) and Blackwell (B200/GB200, RTX 50 series). Flash Attention 2 has no Turing (`sm_75`) kernels, so RTX 20-series GPUs can run the rest of the image but cannot use Flash Attention.
 
 ## Published image
 
-The `docker` workflow publishes `ghcr.io/vjumpkung/vjumpkung-diffusion-pipe-gui` with the tags `:<VERSION>` and `:latest`, for `linux/amd64`, without Flash Attention.
+The `docker` workflow publishes `ghcr.io/vjumpkung/vjumpkung-diffusion-pipe-gui` with the tags `:<VERSION>` and `:latest`, for `linux/amd64`, with Flash Attention 2.8.3 installed from the prebuilt wheel. It uses the Dockerfile defaults; build with `--build-arg INSTALL_FLASH_ATTN=0` if you publish your own image without it.
 
 It runs when a push to `main` changes `VERSION`, which must be `X.Y.Z`. To force a rebuild, use **Actions → docker → Run workflow** on `main`, or `gh workflow run docker.yml --ref main`. This replaces the current version tag and `latest`.
 
@@ -42,17 +44,25 @@ Useful build arguments:
 | Argument | Default | Use |
 |---|---|---|
 | `JUPYTERLAB_VERSION` | `4.7.0` | Pin a different JupyterLab release in the training virtualenv |
-| `INSTALL_FLASH_ATTN` | `0` | Set `1` to compile `flash-attn==2.8.3 --no-build-isolation` |
-| `FLASH_ATTN_VERSION` | `2.8.3` | Pin a different Flash Attention release |
+| `INSTALL_FLASH_ATTN` | `1` | Set `0` to skip the prebuilt Flash Attention wheel |
+| `FLASH_ATTN_VERSION` | `2.8.3` | Flash Attention version asserted after install; change it together with the wheel URL and SHA256 |
+| `FLASH_ATTN_WHEEL_URL` | Official `v2.8.3` release asset `flash_attn-2.8.3+cu13torch2.9cxx11abiTRUE-cp312-cp312-linux_x86_64.whl` | Point at another prebuilt wheel for a different Python, torch or CUDA build (linux x86_64 only) |
+| `FLASH_ATTN_WHEEL_SHA256` | `a4b43bd016f5d475dc34a87aa91b5a239bd0e8972c13f4fc32839b4032465d21` | SHA256 compared against the downloaded wheel before install; update it whenever the URL changes |
 | `DP_SHA` | `fa36dccb…` | Pin a different upstream diffusion-pipe commit |
 | `DP_REPO` | upstream GitHub | Build from your fork |
 | `TORCH_VERSION` / `TORCHVISION_VERSION` / `TORCHAUDIO_VERSION` | `2.9.0` / `0.24.0` / `2.9.0` | Match another compatible CUDA PyTorch set |
-| `TORCH_INDEX_URL` | `https://download.pytorch.org/whl/cu128` | Change CUDA build (for example a newer CUDA index with a compatible driver) |
+| `TORCH_INDEX_URL` | `https://download.pytorch.org/whl/cu130` | Matching CUDA 13 PyTorch wheel index |
 | `GIT_REVISION`, `APP_VERSION` | `unknown`, `0.1.0` | OCI labels for traceability |
 
-A full build downloads several GB of CUDA/PyTorch layers and diffusion-pipe packages; the resulting image is roughly 20 GB on disk. Run the build on a machine with a reliable connection and sufficient Docker disk space. The build checks the PyTorch CUDA wheel set, JupyterLab and the backend import. If your GPU/driver requires a different CUDA wheel, override the PyTorch arguments rather than editing layers ad hoc.
+The pinned wheel is the official [Dao-AILab `v2.8.3` release asset](https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3%2Bcu13torch2.9cxx11abiTRUE-cp312-cp312-linux_x86_64.whl) (244,226,500 bytes, SHA256 `a4b43bd016f5d475dc34a87aa91b5a239bd0e8972c13f4fc32839b4032465d21`). The wheel requires `torch` and `einops`, which the training virtualenv already provides, so it is installed with `--no-deps`. Changing only `FLASH_ATTN_WHEEL_URL` fails the build at the checksum check by design: update all three Flash Attention arguments together.
+
+A full build downloads several GB of CUDA/PyTorch layers and diffusion-pipe packages; the resulting image is roughly 20 GB on disk. Run the build on a machine with a reliable connection and sufficient Docker disk space. The build checks the PyTorch CUDA wheel set, JupyterLab, the backend import and, when enabled, the Flash Attention version. On arm64 or a different PyTorch/CUDA combination, pass `INSTALL_FLASH_ATTN=0` or supply a matching wheel URL and SHA256.
+
+The base image and PyTorch index are CUDA 13.0, so the host GPU driver must support CUDA 13.0: NVIDIA Linux driver **580.65.06 or newer**. To target a different CUDA version, change the `FROM` tag together with `TORCH_INDEX_URL` and the `TORCH_*` versions in the Dockerfile (and the Flash Attention wheel, if you keep it enabled); overriding only `TORCH_INDEX_URL` produces a mismatched image.
 
 ## Runpod
+
+The quickest way to launch on Runpod is the [Diffusion Pipe GUI Runpod template](https://console.runpod.io/hub/template/w8kr5hfo99?ref=6h6f9kga). Open it in the Runpod console, create a pod from the template, and check the GPU, `/workspace` volume, exposed ports and environment for your run. The manual checklist below covers the same configuration if you prefer to set up the pod yourself.
 
 1. Push the image to a registry (Docker Hub, GHCR, ECR, etc.) that your Runpod account can pull from. Private registries require Runpod registry credentials.
 2. Create a **GPU pod** with a GPU that fits your model and training settings. Attach a network volume mounted at `/workspace`.
@@ -208,6 +218,9 @@ For local installs, `scripts/install.sh` clones/updates via git and rebuilds the
 |---|---|
 | Settings shows `DeepSpeed · not ready`: missing checkout | The image or local install did not place diffusion-pipe where `DIFFUSION_PIPE_GUI_DP_DIR` points. In Docker, verify `/opt/diffusion-pipe/train.py` exists. |
 | Settings shows `DeepSpeed · not ready`: native Windows/platform | Real training needs Linux. Use Docker/WSL 2/Linux. This is not a GUI bug. |
+| Trainer fails with a CUDA driver error (for example "CUDA driver version is insufficient") | The CUDA 13 image needs NVIDIA Linux driver 580.65.06 or newer on the host. Update the GPU driver or run on a host with a 580+ driver; a CUDA 12.8 install (`scripts/install.sh`) is the local fallback for older drivers. |
+| Flash Attention fails on an RTX 20-series (Turing) GPU (for example `no kernel image is available for execution on the device`) | The prebuilt Flash Attention 2 wheel only ships `sm_80`/`sm_90`/`sm_100`/`sm_120` kernels (Ampere and newer); importing the package can succeed, but running its kernels on Turing cannot. Use a model/preset that does not require Flash Attention, and build with `INSTALL_FLASH_ATTN=0` when targeting a 20-series host. |
+| Flash Attention is missing in a self-built image | Check the build did not pass `INSTALL_FLASH_ATTN=0`. Rebuild without it, or build the wheel for your Python/torch/CUDA combination and override `FLASH_ATTN_WHEEL_URL`, `FLASH_ATTN_WHEEL_SHA256` and `FLASH_ATTN_VERSION`. |
 | `Could not start the trainer` or immediate `failed` | Open Live log. Common causes: CUDA/driver mismatch, OOM, missing model files, bad upstream option, or a port conflict. Fix the cause and Retry. |
 | GPU shows `—` in System resources | `nvidia-smi` is not available inside the container on this host; the app still runs. Check that the container was started with GPU access (`--gpus all` or provider GPU selection) and that the driver is installed. |
 | Login cookie does not persist over direct HTTP | `DIFFUSION_PIPE_GUI_COOKIE_SECURE=1` was set without HTTPS. Remove it or use HTTPS. Behind an HTTPS provider proxy, the browser sees HTTPS and a Secure cookie is appropriate even if the internal hop is HTTP. |
