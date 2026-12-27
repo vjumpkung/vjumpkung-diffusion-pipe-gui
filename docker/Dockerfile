@@ -90,17 +90,19 @@ RUN uv pip install --python /opt/diffusion-pipe/.venv/bin/python \
 # (RTX 20 series) is not supported by Flash Attention 2.
 # Opt out with --build-arg INSTALL_FLASH_ATTN=0. To switch wheels (another
 # Python, torch or CUDA build), override FLASH_ATTN_VERSION along with
-# FLASH_ATTN_WHEEL_URL and FLASH_ATTN_WHEEL_SHA256.
+# FLASH_ATTN_WHEEL_URL, FLASH_ATTN_WHEEL_FILENAME and FLASH_ATTN_WHEEL_SHA256.
 ARG INSTALL_FLASH_ATTN=1
 ARG FLASH_ATTN_VERSION=2.8.3
 ARG FLASH_ATTN_WHEEL_URL=https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3%2Bcu13torch2.9cxx11abiTRUE-cp312-cp312-linux_x86_64.whl
+ARG FLASH_ATTN_WHEEL_FILENAME=flash_attn-2.8.3+cu13torch2.9cxx11abiTRUE-cp312-cp312-linux_x86_64.whl
 ARG FLASH_ATTN_WHEEL_SHA256=a4b43bd016f5d475dc34a87aa91b5a239bd0e8972c13f4fc32839b4032465d21
 RUN if [ "${INSTALL_FLASH_ATTN}" = "1" ]; then \
-        curl -fsSL --retry 3 -o /tmp/flash_attn.whl "${FLASH_ATTN_WHEEL_URL}" \
-        && echo "${FLASH_ATTN_WHEEL_SHA256}  /tmp/flash_attn.whl" | sha256sum -c - \
+        WHEEL_FILE="/tmp/${FLASH_ATTN_WHEEL_FILENAME}" \
+        && curl -fsSL --retry 3 -o "${WHEEL_FILE}" "${FLASH_ATTN_WHEEL_URL}" \
+        && echo "${FLASH_ATTN_WHEEL_SHA256}  ${WHEEL_FILE}" | sha256sum -c - \
         && uv pip install --python /opt/diffusion-pipe/.venv/bin/python \
-            --no-deps /tmp/flash_attn.whl \
-        && rm -f /tmp/flash_attn.whl \
+            --no-deps "${WHEEL_FILE}" \
+        && rm -f "${WHEEL_FILE}" \
         && /opt/diffusion-pipe/.venv/bin/python -c \
             "import sys, torch, flash_attn; print('flash_attn', flash_attn.__version__, 'torch', torch.__version__, 'cuda', torch.version.cuda); sys.exit(0 if flash_attn.__version__ == '${FLASH_ATTN_VERSION}' and torch.__version__.startswith('${TORCH_VERSION}') and torch.version.cuda == '13.0' else 1)"; \
     else \
