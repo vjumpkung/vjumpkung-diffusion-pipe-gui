@@ -71,6 +71,7 @@ The quickest way to launch on Runpod is the [Diffusion Pipe GUI Runpod template]
 4. Optional environment variables:
    - `HF_TOKEN` for gated Hugging Face models
    - `DIFFUSION_PIPE_GUI_PASSWORD` for a stable GUI password
+   - `DIFFUSION_PIPE_GUI_MCP=0` to disable the built-in MCP endpoint (enabled by default)
    - `JUPYTER_TOKEN` for a stable JupyterLab token
    - `DIFFUSION_PIPE_GUI_COOKIE_SECURE=1` if you terminate HTTPS directly at the app
 5. Start the pod and open the proxy URLs for the GUI and JupyterLab:
@@ -89,6 +90,10 @@ The quickest way to launch on Runpod is the [Diffusion Pipe GUI Runpod template]
 
    Sign in to the GUI with the password and to JupyterLab with the token. They are regenerated on every container start.
 7. Open **Settings** in the app to confirm `DeepSpeed · ready` and optionally save your `HF_TOKEN`. Open **Deploy** for the same checklist from inside the app.
+8. To let an AI agent drive the pod, point an MCP client at
+   `https://<POD_ID>-8000.proxy.runpod.net/api/mcp` with
+   `Authorization: Bearer <GUI password>`. The endpoint uses the same password, runs in
+   the same single worker and is on by default; see [MCP for AI agents](mcp.md).
 
 Mounting `/workspace` is strongly recommended: models you download, datasets, queue state, logs, config snapshots, a saved HF token and trained outputs all live there. Without a volume, stopping or recreating the pod loses them. Use the in-app **Downloads** section (or [Training reference — Model downloads](training.md#model-downloads)) to pre-download weights into `/workspace/models`; starting a real training job with missing managed model files downloads them automatically before training begins.
 
@@ -97,8 +102,10 @@ Mounting `/workspace` is strongly recommended: models you download, datasets, qu
 1. Push the image to a registry your Vast.ai instance can pull from.
 2. Create a GPU instance with that image. Choose a volume or host mount for persistent storage and mount it at `/workspace`.
 3. Map container ports **8000** (GUI) and **8888** (JupyterLab) to exposed host ports (the equivalent of `-p 8000:8000 -p 8888:8888`). Vast.ai exposes the instance's HTTP URL for each port.
-4. Set environment variables as for Runpod (`HF_TOKEN`, `DIFFUSION_PIPE_GUI_PASSWORD`, optional `JUPYTER_TOKEN` and `DIFFUSION_PIPE_GUI_COOKIE_SECURE=1`).
+4. Set environment variables as for Runpod (`HF_TOKEN`, `DIFFUSION_PIPE_GUI_PASSWORD`, optional `JUPYTER_TOKEN`, `DIFFUSION_PIPE_GUI_COOKIE_SECURE=1` and `DIFFUSION_PIPE_GUI_MCP=0`).
 5. Start the instance, open the HTTP URL for port 8000 (GUI) or port 8888 (JupyterLab at `/lab`), and read the generated password and token in the instance logs if you did not supply them.
+
+The built-in MCP endpoint is at `http://<PUBLIC_IP>:<MAPPED_PORT>/api/mcp` (same password as Bearer auth). On a plain `http://` Vast.ai port the password travels in clear text; prefer an SSH tunnel as described in [MCP for AI agents](mcp.md#the-url).
 
 If your Vast.ai setup uses a direct HTTPS endpoint and you enable `DIFFUSION_PIPE_GUI_COOKIE_SECURE=1`, the browser will only send the session cookie over HTTPS. Conversely, do not enable it when testing over plain `http://` on a LAN.
 

@@ -118,6 +118,31 @@ Dataset detail fields: `id,name,description,options,folders[{id,name,num_repeats
 
 Errors follow `{detail: string, field?: string, errors?: ValidationIssue[]}`. Unknown resources return `404`; invalid input `422`; conflicts/state errors `409`; oversize uploads `413`; auth failures `401`/`429`; cross-site browser API requests `403`.
 
+## MCP endpoint
+
+`/api/mcp` is the built-in [MCP](mcp.md) endpoint. It is a FastMCP Streamable HTTP
+server (stateless, JSON responses), mounted in the same FastAPI process and using the
+same `/api` middleware. It is not included in the OpenAPI schema.
+
+| Aspect | Behaviour |
+|---|---|
+| Path | `/api/mcp` (use it without a trailing slash; a trailing slash returns `307`) |
+| Methods | MCP `POST` JSON-RPC (`initialize`, `tools/list`, `tools/call`); `GET` returns `405` |
+| Auth | Same password as the GUI; agents send `Authorization: Bearer <password>`. A valid `dpg_session` cookie also works. No OAuth and no `WWW-Authenticate` challenge. |
+| Guards | Cross-site Fetch-Metadata requests are `403`; on a loopback bind FastMCP rejects rebound `Host` (`421`) and cross-origin browser `Origin` (`403`). Request bodies over 4 MiB are rejected with `413`. |
+| Disable | Set `DIFFUSION_PIPE_GUI_MCP=0` before startup; `/api/mcp` then returns the normal unknown-route `404` and the rest of the API is unchanged. |
+| Tools | 34 tools: system/presets/settings (4), datasets/folders/media/captions (14), downloads (4), training/jobs/queue/outputs (12). See [MCP — the tools](mcp.md#the-tools). |
+
+The tools are thin in-process clients of the REST routes above (they create no second
+queue or worker), so validation, safe paths, snapshots, logs, output URLs and status
+codes keep their REST semantics. Agent-facing results are compact JSON with bounded
+lists and pagination; the catalogue includes `preview_training`, `submit_training_job`
+and `start_next_job` (the queue still never starts automatically). MCP does not add
+pause/reorder queue endpoints, download cancellation, workspace browsing or dataset
+TOML import. Tool calls with a long wait (`wait_for_job`, `get_download`) block for at
+most 55 seconds and can be called again. See [MCP for AI agents](mcp.md) for client
+setup, the full tool table, security notes and troubleshooting.
+
 ## Static SPA and caching
 
 When `backend/web/index.html` exists, `/` and non-API routes are served by `SpaStaticFiles`:

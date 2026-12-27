@@ -14,6 +14,7 @@ presentation (FastAPI)  ──►  application (use cases)  ──►  domain (e
 - **Application** orchestrates use cases through ports. It does not import FastAPI or infrastructure modules. Request/response objects, readiness checks, validation issues, previews, log chunks and outputs are Pydantic models in `application/dto.py`.
 - **Infrastructure** implements the ports (`JsonJobRepository`, `LocalDatasetStore`, `LocalHFTokenStore`, `TomlKitCodec`, `HuggingFaceDownloader`, `RuntimeDetectionService`, `LocalProcessLauncher`, `PsutilSystemMonitor`). These are the only classes that touch disk, network, processes or host telemetry.
 - **Presentation** owns HTTP: Pydantic request/response schemas, thin routers, middleware, exception-to-status mapping and static SPA serving. It maps domain entities into `presentation/schemas.py` objects.
+- **MCP server** (`mcp_server/`) is a second inbound adapter beside FastAPI: a FastMCP server mounted at `/api/mcp` with stateless, JSON-response Streamable HTTP. Its 34 tools contain no business logic; they call the app's own REST routes in-process through `httpx.ASGITransport`, forwarding the caller's `Authorization`, `Cookie` and `Host` headers. Tool inputs that mirror training requests reuse the strict application DTOs. The MCP app's lifespan runs inside the FastAPI lifespan in the same single worker, so there is no second container, queue, lock or writer.
 - **Composition root** — `container.py` constructs the concrete graph; `factory.py` wires routers, middleware and lifespan. Domain, policy, use-case and API tests live in `backend/tests/`.
 
 The clean-architecture MCP checker (`ca_scan`) should report no outward imports from `domain` or `application` into infrastructure/presentation. The only allowed domain import of a library is Pydantic and the standard library.
@@ -36,6 +37,7 @@ Static checks:
 - mypy `strict = true` with the Pydantic mypy plugin over `backend/app`.
 - Ruff selects `E,F,I,UP,B,SIM,RUF,ANN` (annotations are mandatory; tests are exempted from `ANN`). `ANN401` is allowed only for inherently dynamic TOML values and untyped third-party boundaries; `E501` is relaxed only for preset prose strings and the simulator banner.
 - TypeScript `strict` plus `noUncheckedIndexedAccess`; no `any` in application code.
+- FastMCP registration and tool schemas are covered by the backend tests; the MCP modules stay outside `domain` and `application`, so the Clean Architecture dependency rule is unchanged.
 
 ## Domain model
 
@@ -151,6 +153,25 @@ TanStack Query polls jobs every 1.4 s while work is active (5 s when idle), logs
 - `recover_running_jobs()` runs in the FastAPI lifespan and converts any persisted `running` job to `interrupted` with a retry hint.
 - A single uvicorn worker is mandatory. The queue's asyncio lock and active task live in that process; the container entrypoint and all docs pin `--workers 1`.
 
+### MCP request path
+
+```text
+AI client ──Streamable HTTP POST /api/mcp──► FastAPI middleware (Fetch-Metadata, Auth)
+                                               │
+                                               ▼
+                                        FastMCP ASGI app (stateless, JSON)
+                                               │  tool call
+                                               ▼
+                               Loopback (httpx.ASGITransport, forwarded headers)
+                                               │
+                                               ▼
+                          existing REST route ──► application service ──► domain/ports
+```
+
+`Loopback` creates no socket and calls no service directly, so the middleware, validation, domain exception mapping, queue locks and snapshots are the same ones the GUI uses. `path_segment()` rejects empty, `.`, `..` and names containing `/`, `\` or NUL before a value becomes a URL path segment, because `%2F` is decoded and dot segments are resolved inside the in-process transport. Tools compact the REST results for agents, drop nulls and cap/paginate lists. A missing id becomes an HTTP error with a hint to call the matching list/get tool; per-item caption/media batch failures are returned as data instead of aborting the whole batch.
+
+`DIFFUSION_PIPE_GUI_MCP=0` skips building the FastMCP app and leaves `/api/mcp` as an ordinary 404. When enabled, the plain Starlette `Route` is appended before the SPA mount, so `/api/mcp` matches exactly and `/api/mcp/` gets the normal redirect. The MCP lifespan is entered inside `factory.lifespan` after queue recovery and before job/download shutdown.
+
 ## Runtime adapters: real vs demo
 
 The real runtime check requires **all** of: Linux platform, diffusion-pipe directory, `train.py`, the configured Python interpreter and a DeepSpeed launcher. Native Windows gets an actionable explanation pointing to WSL 2/Linux/Docker. Demo runtime is always considered ready but carries its own description and warning surfaces.
@@ -176,6 +197,7 @@ The demo launcher uses the same flags to invoke `simulate_train.py` with the con
 5. **Auth** — optional password via env; random generated container password printed once; HttpOnly + SameSite=Strict session cookie (Secure optional); bearer password accepted; constant-time comparisons; global login backoff; logout removes the in-memory grant. Sessions are lost on restart.
 6. **Browser boundaries** — no CORS middleware; cross-site fetch-metadata requests are rejected; Vite development proxy keeps `/api` same-origin. There is no WebSocket channel; all realtime features are polling, so proxy WebSocket support is not required.
 7. **Explicit demo** — a job is always stamped with `runtime_mode`; outputs and UI mark simulation. Passing `DIFFUSION_PIPE_GUI_RUNTIME=demo` is the only way to enable it.
+8. **MCP boundary** — `/api/mcp` sits behind the same `AuthMiddleware` and `FetchMetadataMiddleware` as every `/api` route. When a password is set, agents need `Authorization: Bearer <password>`; failed attempts share the same global login backoff as the GUI. On a loopback bind FastMCP's `auto` host/origin guard rejects rebound `Host` headers (421) and cross-origin browser `Origin` headers (403); non-loopback Docker/proxy binds remain reachable by their proxy hostname. There is no OAuth. The loopback REST hop validates path segments and forwards credentials, and `DIFFUSION_PIPE_GUI_MCP=0` removes the endpoint entirely.
 
 These controls reduce accidental damage and casual abuse; they are not a container sandbox. As with any training cockpit, whoever can reach the GUI can influence training jobs and workspace files. Use isolated instances and a strong password for shared or public deployments.
 
@@ -185,3 +207,4 @@ These controls reduce accidental damage and casual abuse; they are not a contain
 - **New application feature**: define strict input/output models, add a port method or use case if I/O or external services are involved, then implement in infrastructure and expose a thin route + response schema. Add tests at the policy/use-case/HTTP layer as appropriate.
 - **New frontend page/panel**: add a typed hook in `src/api/hooks.ts`, keep server-derived data in TanStack Query and local/UI state in Zustand. Reuse `Field`, `Modal`, `CodeBlock`, `StatusPill` and the design tokens rather than introducing new colours or fonts.
 - **Different runtime**: implement `RuntimeLauncher`/`RunningTraining` or `RuntimeInspector`; wire it in `AppContainer.build`. The queue and UI should not need changes beyond runtime labels.
+- **New agent capability**: add a tool in `mcp_server/tools_*.py` that calls the matching REST route through `Loopback` and shapes a compact result. If the capability is missing from REST/services, add the strict DTO and application/route first; do not put domain logic inside an MCP tool. Update `instructions.py`, `docs/mcp.md`, the tool catalog test and the API docs together.

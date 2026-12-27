@@ -22,6 +22,7 @@ Diffusion Pipe GUI is a local-first web app for configuring, queueing and watchi
 - **Persistent queue** — one job at a time, Start next, cancel with process-tree termination, retry failed/cancelled/interrupted jobs, and recover orphaned runs as interrupted after a backend restart. Each job snapshots its configs.
 - **Live jobs console** — CPU/RAM and NVIDIA GPU/VRAM telemetry, step/epoch progress, auto-following ANSI-stripped logs, a training-config viewer, per-file downloads and a zip of the collected run folder.
 - **Advanced TOML overrides** — add any upstream option not exposed by the form; managed paths, the adapter table, `model.type`, monitoring and secret-looking keys are rejected.
+- **MCP server for AI agents.** A built-in [MCP](docs/mcp.md) endpoint (`/api/mcp`) lets Claude Code, Claude Desktop or Cursor manage datasets, download models, preview and queue training, start the queue and follow logs/outputs with 34 tools. It uses the same password and runs inside the single backend worker. On by default; `DIFFUSION_PIPE_GUI_MCP=0` turns it off.
 - **Local and cloud** — pywebview desktop window, browser launcher, Dockerfile for centralised CUDA/PyTorch/DeepSpeed, and RunPod/Vast.ai deployment instructions.
 - **Safe defaults** — optional password with HttpOnly SameSite=Strict sessions and global login backoff; Docker generates a random password at startup unless explicitly disabled. A saved HF token is stored locally under app data, never returned by the API and never written to job snapshots or logs. Writes are confined to the workspace.
 - **Strict typed Python backend** — Pydantic v2 models with strict config, full annotations, mypy strict mode, Ruff including flake8-annotations, and a Domain-Driven Clean Architecture split.
@@ -250,6 +251,7 @@ Runtime configuration comes from environment variables at startup; restart the b
 | `DIFFUSION_PIPE_GUI_DP_LAUNCHER` | `<venv>/bin/deepspeed` (or beside `DP_PYTHON`) | Explicit DeepSpeed launcher override |
 | `DIFFUSION_PIPE_GUI_PASSWORD` | unset (local) | Require a password; Docker generates one when unset and auth is not explicitly disabled |
 | `DIFFUSION_PIPE_GUI_ALLOW_NO_AUTH` | `0` | Docker entrypoint opt-out from password generation/authentication |
+| `DIFFUSION_PIPE_GUI_MCP` | `1` | `0` disables the built-in MCP endpoint at `/api/mcp`; restart required |
 | `DIFFUSION_PIPE_GUI_COOKIE_SECURE` | `0` | Set `1` when the browser reaches the app over direct HTTPS |
 | `DIFFUSION_PIPE_GUI_MAX_UPLOAD_BYTES` | `536870912` (512 MB) | Per-file upload limit |
 | `HF_TOKEN` | unset | Fallback Hugging Face token for gated model downloads and real training runs; saved Settings tokens take precedence |
@@ -265,6 +267,8 @@ Copy [`.env.example`](.env.example) if you prefer a file-based reminder; the app
 
 Local development with no password binds to `127.0.0.1` and is open. When `DIFFUSION_PIPE_GUI_PASSWORD` is set, every `/api` route except health and auth endpoints requires either the `dpg_session` HttpOnly/SameSite=Strict cookie or `Authorization: Bearer <password>`. Sessions last 12 hours and live in memory only; failed logins share a global five-attempt/30-second backoff. Cross-site browser requests carrying `Sec-Fetch-Site: cross-site` are rejected and CORS is off by default.
 
+The built-in MCP endpoint at `/api/mcp` is protected by the same password and failure backoff: agents send `Authorization: Bearer <password>` with each request. MCP clients use Streamable HTTP with JSON responses, and no OAuth is offered. See [MCP for AI agents](docs/mcp.md) for the URL in each launcher, client setup, the 34-tool catalog and security notes.
+
 The Docker entrypoint generates and prints a random password at each container start unless `DIFFUSION_PIPE_GUI_ALLOW_NO_AUTH=1`. Do not rely on plain HTTP for remote access; terminate TLS at your provider/proxy. Collaborators who can reach the GUI can start jobs and manage workspace files.
 
 The HF token saved in Settings is kept in `<data_root>/settings.json` (mode `0600` where supported). It is passed to model downloads and child training processes as `HF_TOKEN`, but is never displayed again by the API, logged, or snapshotted into `train.toml`/`dataset.toml`. Keep the workspace/data volume private and protect the GUI with a password when shared.
@@ -279,6 +283,7 @@ backend/app/
   infrastructure/  JSON adapters, local dataset/token stores, TOML codec, Hugging Face
                    downloader, DeepSpeed/demo launcher, runtime detection, resource monitor
   presentation/    FastAPI routers, strict HTTP schemas, auth/Fetch-Metadata middleware, SPA serving
+  mcp_server/      FastMCP endpoint at /api/mcp; tools call REST in-process (loopback)
   container.py     composition root (Pydantic typed service graph)
   factory.py       FastAPI app factory and lifespan
   desktop.py       pywebview launcher
@@ -297,8 +302,9 @@ frontend/src/
 - Jobs follow an explicit state machine (`queued → running → completed | failed | cancelled | interrupted`). Only one process runs at a time under an asyncio lock.
 - All user-entered write paths (`output_folder`) are validated segment-by-segment and proved inside the workspace; managed data directories are protected from overlap. Uploaded filenames are reduced to safe basenames. Output downloads cannot escape the job's run folder.
 - Training is launched with an argument vector (`asyncio.create_subprocess_exec`), stdout+stderr merged, ANSI stripped, secret-bearing backend env removed; cancellation terminates the whole process tree on POSIX or via `taskkill /T /F` on Windows.
+- The MCP server is mounted at `/api/mcp` in the same FastAPI process and shares its lifespan, auth middleware and REST routes. Its tools contain no business logic; each calls the existing REST API in-process, so workspace confinement, queue locks and snapshots cannot drift from the GUI.
 
-Details: [Architecture](docs/architecture.md) · [API contract](docs/api.md) · [Training reference](docs/training.md) · [Cloud deployment](docs/cloud.md).
+Details: [Architecture](docs/architecture.md) · [API contract](docs/api.md) · [Training reference](docs/training.md) · [MCP for AI agents](docs/mcp.md) · [Cloud deployment](docs/cloud.md).
 
 ## Development and verification
 
@@ -319,7 +325,7 @@ pnpm format:check
 pnpm build
 ```
 
-The backend suite runs against temporary workspaces and covers domain policies, all thirty presets, config generation and overrides, dataset CRUD/upload/caption/path safety/advanced dataset options, auth/throttling/fetch metadata, runtime detection and the complete queue lifecycle. Queue tests start the actual simulator through the real subprocess launcher (including process-tree cancellation, logs, outputs, downloads and orphan recovery). Playwright was used during development to exercise training → queue → jobs → outputs, dataset creation/upload/caption/settings/delete, login, both themes, and mobile layouts. **No real GPU training run is executed by this repository's automated tests**; a first real run should be validated against your GPU, upstream checkout and model files.
+The backend suite runs against temporary workspaces and covers domain policies, all thirty presets, config generation and overrides, dataset CRUD/upload/caption/path safety/advanced dataset options, auth/throttling/fetch metadata, runtime detection, the complete queue lifecycle and the MCP endpoint's catalog, tools, auth forwarding and loopback guards. Queue tests start the actual simulator through the real subprocess launcher (including process-tree cancellation, logs, outputs, downloads and orphan recovery). Playwright was used during development to exercise training → queue → jobs → outputs, dataset creation/upload/caption/settings/delete, login, both themes, and mobile layouts. **No real GPU training run is executed by this repository's automated tests**; a first real run should be validated against your GPU, upstream checkout and model files.
 
 ## Repository layout
 

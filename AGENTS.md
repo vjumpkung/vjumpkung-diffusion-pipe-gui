@@ -10,11 +10,12 @@ Diffusion Pipe GUI is a React + FastAPI cockpit for tdrussell/diffusion-pipe tra
 | `backend/app/application/` | Use cases, Pydantic DTOs and services (`TrainingConfigBuilder`, `JobQueueService`, `TrainingService`, `DatasetService`, `AuthService`, `SystemService`). Imports domain only. |
 | `backend/app/infrastructure/` | JSON stores, `LocalDatasetStore`, TOML codec, runtime inspector/launcher and simulator, psutil/nvidia-smi monitor. Implements domain ports. |
 | `backend/app/presentation/` | FastAPI routers, strict HTTP schemas, auth/fetch-metadata middleware, SPA static files. Thin only. |
+| `backend/app/mcp_server/` | FastMCP server mounted at `/api/mcp`; tools call existing REST routes in-process only (no business logic), with a loopback gateway, compact result shaping and workflow instructions. |
 | `backend/app/container.py`, `factory.py`, `main.py` | Composition root, application factory/lifespan, ASGI entry. |
 | `backend/tests/` | Domain, policy, preview and real subprocess API tests using temporary workspaces. |
 | `frontend/src/` | React 19 + TypeScript: `api/` (typed client + TanStack hooks), `store/` (Zustand), `components/`, `pages/`. |
 | `docker/` | Cloud GPU Dockerfile and `start.sh` entrypoint. |
-| `docs/` | Architecture, API, training and cloud docs + screenshots. |
+| `docs/` | Architecture, API, training, MCP and cloud docs + screenshots. |
 | `scripts/` | Installer, demo seeder, screenshot capture. |
 
 Generated/runtime folders are ignored and must never be committed: `backend/data/`, `backend/web/`, `workspace/`, `diffusion-pipe/`, `.venv/`, `node_modules/`, `tmp/`, `.env*` (except `.env.example`).
@@ -30,7 +31,7 @@ Generated/runtime folders are ignored and must never be committed: `backend/data
 7. **Write-path safety.** Use `validate_display_name`, `validate_relative_folder`, `resolve_in_workspace`, `safe_upload_name`. Output folders must stay inside the workspace and must not overlap `workspace/datasets` or `data_root`. Uploads are basenames only and copied to temp files before `os.replace`. Downloads/ZIPs resolve under `job.run_dir`, reject `..`/absolute paths, skip symlinks.
 8. **No shell for training.** Build argv lists in `TrainingConfigBuilder.build_argv`; launch through `LocalProcessLauncher`. Cancellation terminates the process tree (POSIX process group; Windows `taskkill /T /F`). Child env strips `DIFFUSION_PIPE_GUI_PASSWORD`; HF_TOKEN is inherited for gated model loading.
 9. **No secrets in snapshots/logs.** Passwords are memory-only sessions/bearer; Docker generates a random password unless `DIFFUSION_PIPE_GUI_ALLOW_NO_AUTH=1`. TOML overrides forbid `output_dir`, `dataset`, `adapter`, `monitoring`, `model.type`, and any key containing api_key/token/secret/password. W&B UI is out of scope.
-10. **Contract changes.** A route/request/response change updates `docs/api.md`, Pydantic schemas, frontend `api/types.ts`, client/hooks and tests together. Preserve status semantics (201/202/204/409/413/422).
+10. **Contract changes.** A route/request/response change updates `docs/api.md`, Pydantic schemas, frontend `api/types.ts`, client/hooks and tests together. Preserve status semantics (201/202/204/409/413/422). MCP tool changes update `docs/mcp.md`, `mcp_server/instructions.py` when the workflow changes, and `tests/test_mcp.py`'s catalog together. MCP tools must stay thin REST callers through `Loopback` and never add business logic or a second queue.
 11. **Frontend state.** Server-derived data belongs in TanStack Query (`api/hooks.ts`); Zustand owns UI navigation/hash/theme/editor/job selection and persisted training drafts. Do not mirror server data into Zustand. Use typed API helpers; no raw `fetch` in components.
 12. **Design system.** Follow `D:\vjump\vjump-dev-new-website\DESIGN.md` (and its tokens in `frontend/src/index.css`): cool grey paper, graphite ink, exactly yellow/cyan/pink highlighters with ink-on-pastel; Plus Jakarta Sans + Geist Mono; pill controls, soft sheet cards, flat surfaces, marker signature; light and dark themes. Do not add a fourth accent, separate display font, resting-card shadows or extra component libraries.
 13. **Tests use the simulator, never a real GPU job or network.** Backend tests run via in-process ASGI + real subprocess demo trainer in temp directories. Keep them deterministic and short.
