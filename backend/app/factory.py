@@ -4,16 +4,17 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from typing import cast
+from typing import Any, cast
 
 from fastapi import FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.routing import Route
 
 from .application.services.auth_service import AuthService
-from .config import Settings
+from .config import MCP_PATH, Settings
 from .container import AppContainer
 from .domain.errors import (
     AuthThrottledError,
@@ -41,8 +42,13 @@ def _container_of(app: FastAPI) -> AppContainer:
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     container = _container_of(app)
     await container.queue.recover_running_jobs()
+    mcp_http: Any = getattr(app.state, "mcp_http", None)
     try:
-        yield
+        if mcp_http is None:
+            yield
+            return
+        async with mcp_http.lifespan(mcp_http):
+            yield
     finally:
         await container.queue.shutdown()
         await container.downloads.shutdown()
@@ -105,6 +111,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(datasets.router)
     app.include_router(training.router)
     app.include_router(jobs.router)
+
+    if resolved.mcp_enabled:
+        # Imported lazily: FastMCP is not needed when the MCP endpoint is disabled.
+        from .mcp_server import build_mcp_http_app
+
+        mcp_http = build_mcp_http_app(app, resolved)
+        app.state.mcp_http = mcp_http
+        app.router.routes.append(Route(MCP_PATH, endpoint=mcp_http, include_in_schema=False))
 
     if (resolved.web_dir / "index.html").is_file():
         app.mount(

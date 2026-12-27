@@ -94,6 +94,8 @@ def main() -> int:
     app = create_app(settings)
     server = DesktopServer(app, port)
     server.start()
+    if settings.mcp_enabled:
+        print(f"MCP endpoint (while this window is open): http://{HOST}:{port}/api/mcp")
     webview_module: Any = webview
     try:
         webview_module.create_window(

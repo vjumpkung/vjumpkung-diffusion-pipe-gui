@@ -45,6 +45,8 @@ def main() -> int:
     server = DesktopServer(app, port)
     server.start()
     print(f"Diffusion Pipe GUI: {url}")
+    if settings.mcp_enabled:
+        print(f"MCP endpoint: {url}api/mcp")
     runtime = app.state.container.system.runtime_info()
     print(f"Runtime: {runtime.mode} — {runtime.description}")
     if os.environ.get("DIFFUSION_PIPE_GUI_NO_BROWSER", "").strip() not in {"1", "true", "yes"}:

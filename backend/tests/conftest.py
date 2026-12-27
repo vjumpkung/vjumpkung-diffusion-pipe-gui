@@ -17,7 +17,10 @@ from tests.support import make_settings
 
 @pytest.fixture
 async def api(tmp_path: Path) -> AsyncIterator[tuple[httpx.AsyncClient, FastAPI, Settings]]:
-    settings = make_settings(tmp_path)
+    # FastMCP's lifespan uses an anyio task group that must be entered and
+    # exited in the same task; pytest-asyncio runs async fixture teardown in a
+    # different task. MCP tests opt in and own their app lifespan in the test.
+    settings = make_settings(tmp_path, mcp_enabled=False)
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)

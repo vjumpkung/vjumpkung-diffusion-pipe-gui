@@ -11,6 +11,7 @@ from .domain.base import StrictModel
 
 UPSTREAM_URL = "https://github.com/tdrussell/diffusion-pipe"
 UPSTREAM_REFERENCE = "fa36dccb1c5cd0b9f70303a63d1670809b1fff2c"
+MCP_PATH = "/api/mcp"
 
 
 def _env_path(name: str, default: Path) -> Path:
@@ -73,6 +74,7 @@ class Settings(StrictModel):
     version: str
     upstream_reference: str = UPSTREAM_REFERENCE
     hf_token: str | None = None
+    mcp_enabled: bool = True
 
     @property
     def database_root(self) -> Path:
@@ -124,4 +126,5 @@ class Settings(StrictModel):
             upstream_reference=os.environ.get("DIFFUSION_PIPE_GUI_UPSTREAM_REF", "").strip()
             or UPSTREAM_REFERENCE,
             hf_token=os.environ.get("HF_TOKEN", "").strip() or None,
+            mcp_enabled=os.environ.get("DIFFUSION_PIPE_GUI_MCP", "1").strip() != "0",
         )

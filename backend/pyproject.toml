@@ -10,6 +10,8 @@ dependencies = [
     "psutil>=6,<8",
     "tomli-w>=1.2,<2",
     "python-multipart>=0.0.20,<1",
+    "httpx>=0.28,<1",
+    "fastmcp>=4.2,<5",
 ]
 
 [project.optional-dependencies]
@@ -19,7 +21,6 @@ desktop = ["pywebview>=5.3,<7"]
 dev = [
     "pytest>=8.3,<10",
     "pytest-asyncio>=0.25,<2",
-    "httpx>=0.28,<1",
     "ruff>=0.11,<1",
     "mypy>=1.15,<2",
     "types-psutil>=7,<8",

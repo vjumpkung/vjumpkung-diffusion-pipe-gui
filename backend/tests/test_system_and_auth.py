@@ -15,7 +15,7 @@ from tests.support import make_settings
 
 @pytest.fixture
 async def locked_api(tmp_path: Path) -> AsyncIterator[tuple[httpx.AsyncClient, FastAPI]]:
-    settings = make_settings(tmp_path, password="correct horse battery staple")
+    settings = make_settings(tmp_path, password="correct horse battery staple", mcp_enabled=False)
     app = create_app(settings)
     async with app.router.lifespan_context(app):
         transport = httpx.ASGITransport(app=app)
