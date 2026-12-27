@@ -254,17 +254,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     useEffect(() => {
         if (!sidebarOpen) return
         closeRef.current?.focus()
-        const handleKey = (event: KeyboardEvent) => {
-            if (event.key === 'Escape') setSidebarOpen(false)
-        }
-        document.addEventListener('keydown', handleKey)
         const previousOverflow = document.body.style.overflow
         document.body.style.overflow = 'hidden'
         return () => {
-            document.removeEventListener('keydown', handleKey)
             document.body.style.overflow = previousOverflow
         }
-    }, [sidebarOpen, setSidebarOpen])
+    }, [sidebarOpen])
 
     return (
         <div className="min-h-screen">
@@ -299,7 +294,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <div className="fixed inset-0 z-50 lg:hidden">
                     <div
                         className="absolute inset-0 bg-ink/65 backdrop-blur-sm"
-                        onClick={() => setSidebarOpen(false)}
                         aria-hidden="true"
                     />
                     <aside

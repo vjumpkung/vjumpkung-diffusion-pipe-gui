@@ -11,6 +11,10 @@ const sizes: Record<ModalSize, string> = {
     xl: 'max-w-5xl'
 }
 
+function notifyDialogsChanged() {
+    window.dispatchEvent(new Event('dpg:dialogs-changed'))
+}
+
 interface ModalProps {
     open: boolean
     title: ReactNode
@@ -39,20 +43,35 @@ export function Modal({
     useEffect(() => {
         const dialog = dialogRef.current
         if (!dialog) return
-        if (open && !dialog.open) dialog.showModal()
-        if (!open && dialog.open) dialog.close()
+        if (open && !dialog.open) {
+            dialog.showModal()
+            notifyDialogsChanged()
+        }
+        if (!open && dialog.open) {
+            dialog.close()
+            notifyDialogsChanged()
+        }
     }, [open])
+
+    useEffect(() => {
+        const dialog = dialogRef.current
+        return () => {
+            if (dialog?.open) {
+                dialog.close()
+                queueMicrotask(notifyDialogsChanged)
+            }
+        }
+    }, [])
 
     useEffect(() => {
         const dialog = dialogRef.current
         if (!dialog) return
         const handleCancel = (event: Event) => {
             event.preventDefault()
-            onClose()
         }
         dialog.addEventListener('cancel', handleCancel)
         return () => dialog.removeEventListener('cancel', handleCancel)
-    }, [onClose])
+    }, [])
 
     return (
         <dialog
@@ -60,9 +79,6 @@ export function Modal({
             className="modal"
             aria-labelledby={titleId}
             aria-describedby={description ? descriptionId : undefined}
-            onClick={(event) => {
-                if (event.target === event.currentTarget) onClose()
-            }}
         >
             <div className={cx('dialog-panel', sizes[size])}>
                 <div className="flex items-start justify-between gap-4 px-5 pt-5 pb-4 sm:px-6 sm:pt-6">

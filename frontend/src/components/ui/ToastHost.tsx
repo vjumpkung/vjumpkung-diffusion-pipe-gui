@@ -1,6 +1,8 @@
 import { cx } from '@/lib/format'
 import { useToastStore, type ToastTone } from '@/store/toastStore'
 import { CircleAlert, CircleCheck, Info, Sparkles, X } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { createPortal } from 'react-dom'
 
 const toneIcon: Record<ToastTone, typeof Info> = {
     success: CircleCheck,
@@ -19,12 +21,22 @@ const toneBorder: Record<ToastTone, string> = {
 export function ToastHost() {
     const toasts = useToastStore((state) => state.toasts)
     const dismiss = useToastStore((state) => state.dismiss)
-    return (
-        <div
-            className="pointer-events-none fixed right-4 bottom-4 z-[80] flex w-[min(24rem,calc(100vw-2rem))] flex-col gap-2"
-            aria-live="polite"
-            aria-atomic="false"
-        >
+    const [container, setContainer] = useState<HTMLElement | null>(null)
+
+    useEffect(() => {
+        const sync = () => {
+            const dialogs = document.querySelectorAll<HTMLDialogElement>('dialog[open]')
+            setContainer(dialogs[dialogs.length - 1] ?? document.body)
+        }
+        sync()
+        window.addEventListener('dpg:dialogs-changed', sync)
+        return () => window.removeEventListener('dpg:dialogs-changed', sync)
+    }, [])
+
+    if (!container) return null
+
+    return createPortal(
+        <div className="toast-host" aria-live="polite" aria-atomic="false">
             {toasts.map((toast) => {
                 const Icon = toneIcon[toast.tone]
                 return (
@@ -54,6 +66,7 @@ export function ToastHost() {
                     </div>
                 )
             })}
-        </div>
+        </div>,
+        container
     )
 }

@@ -568,10 +568,11 @@
             background-color 150ms cubic-bezier(0.4, 0, 0.2, 1),
             color 150ms cubic-bezier(0.4, 0, 0.2, 1);
     }
-    .segmented > button:hover:not(:disabled) {
+    .segmented > button:hover:not(:disabled):not([aria-pressed='true']) {
         color: var(--foreground);
     }
-    .segmented > button[aria-pressed='true'] {
+    .segmented > button[aria-pressed='true'],
+    .segmented > button[aria-pressed='true']:hover:not(:disabled) {
         background: var(--brand-yellow);
         color: var(--ink);
         font-weight: 600;
@@ -747,13 +748,34 @@
         }
     }
 
+    /* Toasts mount inside the topmost open dialog (or body) so the modal blur cannot hide them. */
+    .toast-host {
+        position: fixed;
+        inset: auto 1rem 1rem auto;
+        z-index: 100;
+        display: flex;
+        flex-direction: column;
+        gap: 0.5rem;
+        width: min(24rem, calc(100vw - 2rem));
+        max-width: none;
+        max-height: none;
+        margin: 0;
+        padding: 0;
+        overflow: visible;
+        border: 0;
+        border-radius: 0;
+        background: transparent;
+        color: inherit;
+        pointer-events: none;
+    }
+
     dialog.modal {
         width: 100%;
         height: 100%;
         max-width: none;
         max-height: none;
         margin: 0;
-        padding: 4rem 1rem 1rem;
+        padding: 1rem;
         overflow: hidden;
         border: none;
         background: transparent;
@@ -761,7 +783,7 @@
     }
     dialog.modal[open] {
         display: flex;
-        align-items: flex-start;
+        align-items: center;
         justify-content: center;
     }
     dialog.modal::backdrop {
@@ -772,7 +794,7 @@
         display: flex;
         flex-direction: column;
         width: 100%;
-        max-height: calc(100dvh - 5rem);
+        max-height: calc(100dvh - 2rem);
         overflow: hidden;
         border: 1px solid var(--border);
         border-radius: 14px;

@@ -15,7 +15,7 @@ import {
 } from '@/lib/format'
 import { useToastStore } from '@/store/toastStore'
 import { useUiStore } from '@/store/uiStore'
-import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { type UseMutationResult, useMutation, useQueryClient } from '@tanstack/react-query'
 import {
     Film,
     FolderOpen,
@@ -29,17 +29,216 @@ import {
 } from 'lucide-react'
 import { type DragEvent, type FormEvent, useEffect, useRef, useState } from 'react'
 
+const IMAGE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif'])
+const VIDEO_EXTENSIONS = new Set(['mp4', 'webm', 'mov', 'mkv', 'avi'])
+const SUPPORTED_FILES_HINT =
+    'Choose images (PNG, JPG, WEBP, BMP, GIF), videos (MP4, WEBM, MOV, MKV, AVI) or .txt captions.'
+
+type UploadFailure = { name: string; reason: string }
+type UploadOutcome = {
+    uploaded: number
+    failures: UploadFailure[]
+    total: number
+    skipped: number
+}
+type UploadProgress = { completed: number; total: number }
+type UploadVariables = { datasetId: string; folderId: string; files: File[] }
+type UploadMutation = UseMutationResult<UploadOutcome, Error, UploadVariables>
+
+function fileExtension(name: string): string {
+    const dot = name.lastIndexOf('.')
+    return dot > 0 ? name.slice(dot + 1).toLowerCase() : ''
+}
+
+function fileStemKey(name: string): string {
+    const dot = name.lastIndexOf('.')
+    return (dot > 0 ? name.slice(0, dot) : name).toLowerCase()
+}
+
+function isCaptionFileName(name: string): boolean {
+    return fileExtension(name) === 'txt'
+}
+
+function isMediaFileName(name: string): boolean {
+    const extension = fileExtension(name)
+    return IMAGE_EXTENSIONS.has(extension) || VIDEO_EXTENSIONS.has(extension)
+}
+
+function isSupportedUpload(name: string): boolean {
+    return isCaptionFileName(name) || isMediaFileName(name)
+}
+
+function describeUploadFailures(failures: UploadFailure[]): string {
+    const shown = failures
+        .slice(0, 3)
+        .map((failure) => `${failure.name}: ${failure.reason}`)
+        .join('; ')
+    const hidden = failures.length - 3
+    return hidden > 0 ? `${shown} (+${hidden} more)` : shown
+}
+
+function uploadProgressLabel(progress: UploadProgress | null): string {
+    if (!progress) return 'Uploading…'
+    if (progress.completed >= progress.total) return 'Finishing upload…'
+    return `Uploading ${progress.completed + 1} of ${progress.total}…`
+}
+
 function foldersOf(dataset: Dataset): DatasetFolder[] {
     return dataset.folders
 }
 
 export function DatasetEditor() {
+    const queryClient = useQueryClient()
+    const pushToast = useToastStore((state) => state.push)
     const datasetId = useUiStore((state) => state.datasetEditorId)
     const tab = useUiStore((state) => state.datasetEditorTab)
     const setTab = useUiStore((state) => state.setDatasetTab)
     const closeEditor = useUiStore((state) => state.closeDataset)
     const datasetQuery = useDataset(datasetId, Boolean(datasetId))
     const tomlQuery = useDatasetToml(datasetId, Boolean(datasetId) && tab === 'settings')
+    const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null)
+
+    const upload = useMutation({
+        mutationFn: async ({
+            datasetId: uploadDatasetId,
+            folderId: uploadFolderId,
+            files
+        }: UploadVariables): Promise<UploadOutcome> => {
+            const failures: UploadFailure[] = []
+            const seenMedia = new Set<string>()
+            const seenCaptions = new Set<string>()
+            const mediaStemSucceeded = new Map<string, boolean>()
+            const queue: File[] = []
+            let skipped = 0
+            for (const file of files) {
+                if (isCaptionFileName(file.name)) {
+                    const key = fileStemKey(file.name)
+                    if (seenCaptions.has(key)) {
+                        failures.push({
+                            name: file.name,
+                            reason: 'duplicate caption filename in this selection'
+                        })
+                        continue
+                    }
+                    seenCaptions.add(key)
+                    queue.push(file)
+                } else if (isMediaFileName(file.name)) {
+                    const key = file.name.toLowerCase()
+                    const stemKey = fileStemKey(file.name)
+                    if (seenMedia.has(key)) {
+                        mediaStemSucceeded.set(stemKey, mediaStemSucceeded.get(stemKey) ?? false)
+                        failures.push({
+                            name: file.name,
+                            reason: 'duplicate media filename in this selection'
+                        })
+                        continue
+                    }
+                    seenMedia.add(key)
+                    queue.push(file)
+                } else {
+                    skipped += 1
+                }
+            }
+            // Media goes first so every caption finds its matching media on the server.
+            queue.sort(
+                (a, b) => Number(isCaptionFileName(a.name)) - Number(isCaptionFileName(b.name))
+            )
+            let uploaded = 0
+            for (const [index, file] of queue.entries()) {
+                setUploadProgress({ completed: index, total: queue.length })
+                const caption = isCaptionFileName(file.name)
+                const stemKey = fileStemKey(file.name)
+                if (caption && mediaStemSucceeded.get(stemKey) === false) {
+                    failures.push({
+                        name: file.name,
+                        reason: 'skipped because its media file was not uploaded'
+                    })
+                    setUploadProgress({ completed: index + 1, total: queue.length })
+                    continue
+                }
+                const formData = new FormData()
+                formData.append('files', file, file.name)
+                try {
+                    const updated = await api.upload<Dataset>(
+                        `/api/datasets/${uploadDatasetId}/folders/${uploadFolderId}/uploads`,
+                        formData
+                    )
+                    uploaded += 1
+                    if (!caption) mediaStemSucceeded.set(stemKey, true)
+                    queryClient.setQueryData(queryKeys.dataset(uploadDatasetId), updated)
+                } catch (error) {
+                    if (!caption) {
+                        mediaStemSucceeded.set(stemKey, mediaStemSucceeded.get(stemKey) ?? false)
+                    }
+                    failures.push({ name: file.name, reason: errorMessage(error) })
+                }
+                setUploadProgress({ completed: index + 1, total: queue.length })
+            }
+            return { uploaded, failures, total: queue.length, skipped }
+        },
+        onSuccess: (outcome, variables) => {
+            void queryClient.invalidateQueries({ queryKey: queryKeys.datasets })
+            void queryClient.invalidateQueries({
+                queryKey: queryKeys.datasetToml(variables.datasetId)
+            })
+            const skippedNote =
+                outcome.skipped > 0
+                    ? ` ${pluralize(outcome.skipped, 'unsupported file')} skipped.`
+                    : ''
+            if (outcome.total === 0) {
+                pushToast({
+                    tone: 'error',
+                    title: 'Nothing to upload',
+                    message:
+                        outcome.failures.length > 0
+                            ? `${describeUploadFailures(outcome.failures)}${skippedNote}`
+                            : `${SUPPORTED_FILES_HINT}${skippedNote}`
+                })
+                return
+            }
+            if (outcome.uploaded === 0) {
+                pushToast({
+                    tone: 'error',
+                    title: 'Upload failed',
+                    message: `${describeUploadFailures(outcome.failures)}${skippedNote}`
+                })
+                return
+            }
+            if (outcome.failures.length > 0) {
+                pushToast({
+                    tone: 'info',
+                    title: 'Upload finished with issues',
+                    message: `Uploaded ${outcome.uploaded} of ${outcome.total} files.${skippedNote} ${describeUploadFailures(outcome.failures)}`
+                })
+                return
+            }
+            pushToast({
+                tone: outcome.skipped > 0 ? 'info' : 'success',
+                title: 'Upload finished',
+                message: `Uploaded ${pluralize(outcome.uploaded, 'file')}.${skippedNote} Captions pair by matching filename stem.`
+            })
+        },
+        onError: (error) => {
+            pushToast({
+                tone: 'error',
+                title: 'Upload failed',
+                message: errorMessage(error)
+            })
+        },
+        onSettled: () => setUploadProgress(null)
+    })
+
+    const closeEditorSafely = () => {
+        if (upload.isPending) {
+            pushToast({
+                tone: 'info',
+                title: 'Upload in progress',
+                message: 'Wait for the current upload to finish before closing the editor.'
+            })
+            return
+        }
+        closeEditor()
+    }
 
     if (!datasetId) return null
     const dataset = datasetQuery.data
@@ -48,7 +247,7 @@ export function DatasetEditor() {
             open={Boolean(datasetId)}
             title="Edit dataset"
             description="Media, captions and diffusion-pipe bucket settings. Changes save straight to the workspace."
-            onClose={closeEditor}
+            onClose={closeEditorSafely}
             size="xl"
         >
             {datasetQuery.isPending ? (
@@ -75,8 +274,9 @@ export function DatasetEditor() {
                                 {dataset.name}
                             </p>
                             <p className="text-xs text-muted-foreground">
-                                {pluralize(dataset.media_count, 'media file')} across{' '}
-                                {pluralize(dataset.folders.length, 'folder')}
+                                {upload.isPending
+                                    ? uploadProgressLabel(uploadProgress)
+                                    : `${pluralize(dataset.media_count, 'media file')} across ${pluralize(dataset.folders.length, 'folder')}`}
                             </p>
                         </div>
                         <div
@@ -88,6 +288,7 @@ export function DatasetEditor() {
                                 type="button"
                                 aria-pressed={tab === 'media'}
                                 onClick={() => setTab('media')}
+                                disabled={upload.isPending}
                             >
                                 <ImageIcon aria-hidden="true" /> Media &amp; captions
                             </button>
@@ -95,13 +296,18 @@ export function DatasetEditor() {
                                 type="button"
                                 aria-pressed={tab === 'settings'}
                                 onClick={() => setTab('settings')}
+                                disabled={upload.isPending}
                             >
                                 <SettingsIcon aria-hidden="true" /> Settings
                             </button>
                         </div>
                     </div>
                     {tab === 'media' ? (
-                        <MediaTab dataset={dataset} />
+                        <MediaTab
+                            dataset={dataset}
+                            upload={upload}
+                            uploadProgress={uploadProgress}
+                        />
                     ) : (
                         <SettingsTab
                             key={`${dataset.id}:${dataset.updated_at}`}
@@ -116,7 +322,15 @@ export function DatasetEditor() {
     )
 }
 
-function MediaTab({ dataset }: { dataset: Dataset }) {
+function MediaTab({
+    dataset,
+    upload,
+    uploadProgress
+}: {
+    dataset: Dataset
+    upload: UploadMutation
+    uploadProgress: UploadProgress | null
+}) {
     const queryClient = useQueryClient()
     const pushToast = useToastStore((state) => state.push)
     const folderId = useUiStore((state) => state.datasetEditorFolderId)
@@ -151,43 +365,19 @@ function MediaTab({ dataset }: { dataset: Dataset }) {
     const selectedMedia = folder?.media.find((item) => item.media_name === selectedName) ?? null
     const selectedKey =
         folder && selectedMedia ? `${dataset.id}:${folder.id}:${selectedMedia.media_name}` : ''
+    const selectedCaption = selectedMedia?.caption ?? ''
 
     useEffect(() => {
-        setCaption(selectedMedia?.caption ?? '')
-        // Re-sync when a different file is selected or the dataset is refreshed from the server.
+        setCaption(selectedCaption)
+        // Reset only when a different file is selected; refreshes keep unsaved edits.
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [selectedKey, dataset.updated_at])
+    }, [selectedKey])
 
-    const upload = useMutation({
-        mutationFn: (files: File[]) => {
-            if (!folder) throw new Error('No folder selected')
-            const formData = new FormData()
-            for (const file of files) formData.append('files', file, file.name)
-            return api.upload<Dataset>(
-                `/api/datasets/${dataset.id}/folders/${folder.id}/uploads`,
-                formData
-            )
-        },
-        onSuccess: (updated) => {
-            queryClient.setQueryData(queryKeys.dataset(dataset.id), updated)
-            void queryClient.invalidateQueries({ queryKey: queryKeys.datasets })
-            void queryClient.invalidateQueries({ queryKey: queryKeys.datasetToml(dataset.id) })
-            setSelectedName(null)
-            pushToast({
-                tone: 'success',
-                title: 'Upload finished',
-                message:
-                    'The folder now reflects the uploaded media. Captions pair by matching filename stem.'
-            })
-        },
-        onError: (error) => {
-            pushToast({
-                tone: 'error',
-                title: 'Upload failed',
-                message: errorMessage(error)
-            })
-        }
-    })
+    const captionDirty = selectedMedia ? caption !== selectedCaption : false
+
+    useEffect(() => {
+        if (!captionDirty) setCaption(selectedCaption)
+    }, [selectedCaption, captionDirty])
 
     const saveCaption = useMutation({
         mutationFn: () => {
@@ -249,12 +439,20 @@ function MediaTab({ dataset }: { dataset: Dataset }) {
             pushToast({
                 tone: 'error',
                 title: 'Nothing to upload',
-                message: 'Choose at least one image, video or .txt caption file.'
+                message: SUPPORTED_FILES_HINT
+            })
+            return
+        }
+        if (!files.some((file) => isSupportedUpload(file.name))) {
+            pushToast({
+                tone: 'error',
+                title: 'Nothing to upload',
+                message: SUPPORTED_FILES_HINT
             })
             return
         }
         if (upload.isPending) return
-        upload.mutate(files)
+        upload.mutate({ datasetId: dataset.id, folderId: folder.id, files })
     }
 
     const handleInput = (input: HTMLInputElement | null) => {
@@ -269,8 +467,6 @@ function MediaTab({ dataset }: { dataset: Dataset }) {
         setDragging(false)
         startUpload(Array.from(event.dataTransfer.files))
     }
-
-    const dirty = selectedMedia ? caption !== (selectedMedia.caption ?? '') : false
 
     const dropButtons = (
         <div className="flex flex-wrap items-center justify-center gap-2">
@@ -299,7 +495,7 @@ function MediaTab({ dataset }: { dataset: Dataset }) {
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept="image/*,video/*,.txt,text/plain"
+                accept=".png,.jpg,.jpeg,.webp,.bmp,.gif,.mp4,.webm,.mov,.mkv,.avi,.txt"
                 className="sr-only"
                 aria-label="Choose media and caption files"
                 onChange={(event) => handleInput(event.currentTarget)}
@@ -324,8 +520,10 @@ function MediaTab({ dataset }: { dataset: Dataset }) {
                             key={item.id}
                             type="button"
                             onClick={() => setDatasetFolder(item.id)}
+                            disabled={upload.isPending}
                             className={cx(
                                 'inline-flex min-h-10 shrink-0 items-center gap-2 rounded-full border px-3.5 text-[0.8125rem] font-medium transition-colors',
+                                'disabled:cursor-not-allowed disabled:opacity-60',
                                 active
                                     ? 'border-transparent bg-brand-yellow text-ink'
                                     : 'border-input bg-card text-foreground hover:bg-muted'
@@ -344,6 +542,7 @@ function MediaTab({ dataset }: { dataset: Dataset }) {
                     type="button"
                     className="btn btn-quiet btn-sm ml-auto shrink-0"
                     onClick={() => setTab('settings')}
+                    disabled={upload.isPending}
                 >
                     <SettingsIcon /> Manage folders
                 </button>
@@ -370,7 +569,9 @@ function MediaTab({ dataset }: { dataset: Dataset }) {
                         )}
                     </span>
                     <h3 className="text-lg font-bold tracking-[-0.01em] text-foreground">
-                        {upload.isPending ? 'Uploading…' : `Add media to “${folder.name}”`}
+                        {upload.isPending
+                            ? uploadProgressLabel(uploadProgress)
+                            : `Add media to “${folder.name}”`}
                     </h3>
                     <p className="mt-2 max-w-md text-sm leading-relaxed">
                         Drop images, videos and <code className="font-mono">.txt</code> captions
@@ -405,7 +606,7 @@ function MediaTab({ dataset }: { dataset: Dataset }) {
                                     <Upload className="size-4" aria-hidden="true" />
                                 )}
                                 {upload.isPending
-                                    ? 'Uploading and pairing captions…'
+                                    ? uploadProgressLabel(uploadProgress)
                                     : 'Drop more files here, or add a whole folder.'}
                             </span>
                             {dropButtons}
@@ -498,7 +699,7 @@ function MediaTab({ dataset }: { dataset: Dataset }) {
                                 <div className="mt-4">
                                     <label htmlFor="media-caption" className="field-label">
                                         <span>Caption</span>
-                                        {dirty ? (
+                                        {captionDirty ? (
                                             <span className="tag tag-pink ml-auto !py-0 !text-[10px]">
                                                 Unsaved
                                             </span>
@@ -523,7 +724,7 @@ function MediaTab({ dataset }: { dataset: Dataset }) {
                                     type="button"
                                     className="btn btn-primary mt-4 w-full"
                                     onClick={() => saveCaption.mutate()}
-                                    disabled={!dirty || saveCaption.isPending}
+                                    disabled={!captionDirty || saveCaption.isPending}
                                 >
                                     {saveCaption.isPending ? (
                                         <span className="spinner" aria-hidden="true" />
