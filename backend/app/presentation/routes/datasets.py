@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import math
 import mimetypes
-from typing import Annotated
 
-from fastapi import APIRouter, File, Request, Response, UploadFile, status
+from fastapi import APIRouter, Request, Response, status
 from fastapi.responses import FileResponse
+from starlette.datastructures import UploadFile as StarletteUploadFile
 
 from ...application.dto import (
     CaptionInput,
@@ -23,6 +24,27 @@ from ..schemas import (
 )
 
 router = APIRouter(prefix="/api/datasets", tags=["datasets"])
+
+_UPLOAD_OPENAPI: dict[str, object] = {
+    "requestBody": {
+        "required": True,
+        "content": {
+            "multipart/form-data": {
+                "schema": {
+                    "type": "object",
+                    "required": ["files"],
+                    "properties": {
+                        "files": {
+                            "type": "array",
+                            "items": {"type": "string", "format": "binary"},
+                            "description": "Images, videos and optional .txt captions",
+                        }
+                    },
+                }
+            }
+        },
+    }
+}
 
 
 @router.get("", response_model=DatasetListOut)
@@ -86,19 +108,21 @@ async def delete_folder(dataset_id: str, folder_id: str, request: Request) -> Da
     return DatasetOut.from_entity(dataset)
 
 
-@router.post("/{dataset_id}/folders/{folder_id}/uploads", response_model=DatasetOut)
-async def upload_media(
-    dataset_id: str,
-    folder_id: str,
-    request: Request,
-    files: Annotated[
-        list[UploadFile], File(description="Images, videos and optional .txt captions")
-    ],
-) -> DatasetOut:
-    uploads = [
-        UploadItem(filename=file.filename or "upload.bin", stream=file.file) for file in files
-    ]
-    dataset = await container_of(request).datasets.upload_media(dataset_id, folder_id, uploads)
+@router.post(
+    "/{dataset_id}/folders/{folder_id}/uploads",
+    response_model=DatasetOut,
+    openapi_extra=_UPLOAD_OPENAPI,
+)
+async def upload_media(dataset_id: str, folder_id: str, request: Request) -> DatasetOut:
+    # Declaring UploadFile parameters would use Starlette's default 1000-part multipart cap.
+    # Parse the form here with no file cap so large batches are never rejected by part count.
+    async with request.form(max_files=math.inf) as form:
+        uploads = [
+            UploadItem(filename=value.filename or "upload.bin", stream=value.file)
+            for key, value in form.multi_items()
+            if key == "files" and isinstance(value, StarletteUploadFile)
+        ]
+        dataset = await container_of(request).datasets.upload_media(dataset_id, folder_id, uploads)
     return DatasetOut.from_entity(dataset)
 
 

@@ -147,7 +147,9 @@ class DatasetService:
         self, dataset_id: str, folder_id: str, uploads: Sequence[UploadItem]
     ) -> Dataset:
         if not uploads:
-            raise UnsupportedUploadError("Choose at least one image or video file.", "files")
+            raise UnsupportedUploadError(
+                "Choose at least one image, video or .txt caption file.", "files"
+            )
         directory = await self.get_dataset(dataset_id)
         if not any(folder.id == folder_id for folder in directory.folders):
             raise NotFoundError(f"Folder '{folder_id}' was not found")

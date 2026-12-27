@@ -317,6 +317,220 @@ async def test_upload_size_limit_returns_413(tmp_path: Path) -> None:
             assert detail.json()["folders"][0]["media"] == []
 
 
+async def test_upload_size_limit_message_formats_sub_megabyte_limits(tmp_path: Path) -> None:
+    settings = make_settings(tmp_path, max_upload_bytes=500 * 1024)
+    app = create_app(settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            created = await client.post("/api/datasets", json={"name": "Half MB limit"})
+            dataset = created.json()
+            folder_id = dataset["folders"][0]["id"]
+            response = await client.post(
+                f"/api/datasets/{dataset['id']}/folders/{folder_id}/uploads",
+                files=[("files", ("big.png", b"x" * (500 * 1024 + 1), "image/png"))],
+            )
+            assert response.status_code == 413
+            assert "500 KB upload limit per file" in response.json()["detail"]
+
+
+async def test_upload_accepts_more_than_one_thousand_files_in_one_request(
+    client: httpx.AsyncClient,
+) -> None:
+    dataset = await create_dataset(client, "Large batch", upload=False)
+    folder_id = dataset["folders"][0]["id"]
+    files: list[tuple[str, tuple[str, bytes, str]]] = [
+        ("files", (f"frame_{index:04d}.png", PNG_BYTES, "image/png")) for index in range(501)
+    ]
+    files += [
+        ("files", (f"frame_{index:04d}.txt", f"caption {index}".encode(), "text/plain"))
+        for index in range(500)
+    ]
+    assert len(files) == 1001
+    response = await client.post(
+        f"/api/datasets/{dataset['id']}/folders/{folder_id}/uploads", files=files
+    )
+    assert response.status_code == 200, response.text
+    folder = response.json()["folders"][0]
+    assert len(folder["media"]) == 501
+    captioned = [item for item in folder["media"] if item["has_caption"]]
+    assert len(captioned) == 500
+    assert sorted(item["caption"] or "" for item in captioned)[0] == "caption 0"
+
+
+async def test_upload_skips_unsupported_names_and_pairs_captions_case_insensitively(
+    client: httpx.AsyncClient,
+) -> None:
+    dataset = await create_dataset(client, "Mixed junk", upload=False)
+    folder_id = dataset["folders"][0]["id"]
+    url = f"/api/datasets/{dataset['id']}/folders/{folder_id}/uploads"
+    response = await client.post(
+        url,
+        files=[
+            ("files", (".DS_Store", b"junk", "application/octet-stream")),
+            ("files", ("Thumbs.db", b"junk", "application/octet-stream")),
+            ("files", ("notes.md", b"# ignored", "text/markdown")),
+            ("files", ("bad?.png", PNG_BYTES, "image/png")),
+            ("files", ("bad?.txt", b"ignored caption", "text/plain")),
+            ("files", ("Portrait.png", PNG_BYTES, "image/png")),
+            ("files", ("portrait.txt", b"upper portrait", "text/plain")),
+        ],
+    )
+    assert response.status_code == 200, response.text
+    folder = response.json()["folders"][0]
+    assert [item["media_name"] for item in folder["media"]] == ["Portrait.png"]
+    assert folder["media"][0]["caption"] == "upper portrait"
+    assert sorted(path.name for path in Path(folder["path"]).iterdir()) == [
+        "Portrait.png",
+        "Portrait.txt",
+    ]
+
+    only_junk = await client.post(
+        url,
+        files=[
+            ("files", (".DS_Store", b"junk", "application/octet-stream")),
+            ("files", ("bad?.png", PNG_BYTES, "image/png")),
+        ],
+    )
+    assert only_junk.status_code == 422
+    assert "No supported images or videos" in only_junk.json()["detail"]
+
+
+async def test_caption_only_upload_updates_existing_media(client: httpx.AsyncClient) -> None:
+    dataset = await create_dataset(client, "Caption only")
+    folder_id = dataset["folders"][0]["id"]
+    url = f"/api/datasets/{dataset['id']}/folders/{folder_id}/uploads"
+
+    response = await client.post(
+        url, files=[("files", ("cat.txt", b"a new caption", "text/plain"))]
+    )
+    assert response.status_code == 200, response.text
+    cat = next(
+        item for item in response.json()["folders"][0]["media"] if item["media_name"] == "cat.png"
+    )
+    assert cat["caption"] == "a new caption"
+
+    shouty = await client.post(url, files=[("files", ("CAT.txt", b"shouty caption", "text/plain"))])
+    assert shouty.status_code == 200, shouty.text
+    folder = shouty.json()["folders"][0]
+    cat = next(item for item in folder["media"] if item["media_name"] == "cat.png")
+    assert cat["caption"] == "shouty caption"
+    assert sorted(path.name for path in Path(folder["path"]).iterdir()) == [
+        "cat.png",
+        "cat.txt",
+        "dog.png",
+        "dog.txt",
+    ]
+
+    unmatched = await client.post(url, files=[("files", ("ghost.txt", b"orphan", "text/plain"))])
+    assert unmatched.status_code == 422
+    assert "no caption matched existing media" in unmatched.json()["detail"]
+
+
+async def test_upload_rejects_case_colliding_names(client: httpx.AsyncClient) -> None:
+    dataset = await create_dataset(client, "Case collisions", upload=False)
+    folder_id = dataset["folders"][0]["id"]
+    url = f"/api/datasets/{dataset['id']}/folders/{folder_id}/uploads"
+    first = await client.post(
+        url,
+        files=[
+            ("files", ("Cat.png", PNG_BYTES, "image/png")),
+            ("files", ("Cat.txt", b"upper", "text/plain")),
+        ],
+    )
+    assert first.status_code == 200, first.text
+    folder = first.json()["folders"][0]
+
+    duplicate_batch = await client.post(
+        url,
+        files=[
+            ("files", ("Dog.png", PNG_BYTES, "image/png")),
+            ("files", ("dog.png", PNG_BYTES, "image/png")),
+        ],
+    )
+    assert duplicate_batch.status_code == 422
+    assert "Duplicate media filename" in duplicate_batch.json()["detail"]
+
+    duplicate_captions = await client.post(
+        url,
+        files=[
+            ("files", ("Cat.txt", b"one", "text/plain")),
+            ("files", ("cat.txt", b"two", "text/plain")),
+        ],
+    )
+    assert duplicate_captions.status_code == 422
+    assert "Duplicate caption filename" in duplicate_captions.json()["detail"]
+
+    wrong_case = await client.post(url, files=[("files", ("cat.png", PNG_BYTES, "image/png"))])
+    assert wrong_case.status_code == 422
+    assert "already exists" in wrong_case.json()["detail"]
+
+    upper_extension = await client.post(url, files=[("files", ("CAT.PNG", PNG_BYTES, "image/png"))])
+    assert upper_extension.status_code == 422
+
+    detail = (await client.get(f"/api/datasets/{dataset['id']}")).json()
+    media = [item["media_name"] for item in detail["folders"][0]["media"]]
+    assert media == ["Cat.png"]
+    assert detail["folders"][0]["media"][0]["caption"] == "upper"
+    assert sorted(path.name for path in Path(folder["path"]).iterdir()) == [
+        "Cat.png",
+        "Cat.txt",
+    ]
+
+
+async def test_reupload_of_same_filename_replaces_media_and_caption(
+    client: httpx.AsyncClient,
+) -> None:
+    dataset = await create_dataset(client, "Replace same name")
+    folder_id = dataset["folders"][0]["id"]
+    url = f"/api/datasets/{dataset['id']}/folders/{folder_id}/uploads"
+    replacement = PNG_BYTES + b"extra"
+    response = await client.post(
+        url,
+        files=[
+            ("files", ("cat.png", replacement, "image/png")),
+            ("files", ("cat.txt", b"replacement caption", "text/plain")),
+        ],
+    )
+    assert response.status_code == 200, response.text
+    folder = response.json()["folders"][0]
+    assert [item["media_name"] for item in folder["media"]].count("cat.png") == 1
+    cat = next(item for item in folder["media"] if item["media_name"] == "cat.png")
+    assert cat["size"] == len(replacement)
+    assert cat["caption"] == "replacement caption"
+
+
+async def test_store_cleans_up_temp_files_when_a_batch_stream_fails(
+    app: FastAPI, client: httpx.AsyncClient
+) -> None:
+    container = app.state.container
+    dataset = await create_dataset(client, "Upload cleanup")
+    folder = dataset["folders"][0]
+    folder_dir = Path(folder["path"])
+
+    class BrokenStream:
+        def read(self, _size: int = -1) -> bytes:
+            raise OSError("simulated read failure")
+
+    store = container.dataset_store
+    with pytest.raises(OSError):
+        store.save_uploads(
+            dataset["id"],
+            folder["id"],
+            [("fresh.png", io.BytesIO(PNG_BYTES)), ("broken.png", BrokenStream())],
+            max_bytes=1024 * 1024,
+            updated_at="2026-01-01T00:00:00+00:00",
+        )
+    assert not (folder_dir / "fresh.png").exists()
+    assert not (folder_dir / "broken.png").exists()
+    assert not [path for path in folder_dir.iterdir() if path.name.startswith(".upload-")]
+    detail = (await client.get(f"/api/datasets/{dataset['id']}")).json()
+    assert sorted(item["media_name"] for item in detail["folders"][0]["media"]) == [
+        "cat.png",
+        "dog.png",
+    ]
+
+
 async def test_store_rejects_unknown_ids_and_path_traversal(
     app: FastAPI, client: httpx.AsyncClient
 ) -> None:

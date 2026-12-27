@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import threading
+import unicodedata
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -37,6 +38,11 @@ from ...domain.services.path_guard import safe_upload_name, validate_safe_id
 IMAGE_EXTENSIONS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif"})
 VIDEO_EXTENSIONS: frozenset[str] = frozenset({".mp4", ".webm", ".mov", ".mkv", ".avi"})
 _CHUNK_SIZE = 1024 * 1024
+
+
+def _name_key(value: str) -> str:
+    """Case- and Unicode-normalisation-insensitive key for filename comparisons."""
+    return unicodedata.normalize("NFC", value).casefold()
 
 
 class _FolderRecord(FrozenStrictModel):
@@ -225,54 +231,89 @@ class LocalDatasetStore:
             folder_dir = self._folder_dir(dataset_id, folder_id)
             folder_dir.mkdir(parents=True, exist_ok=True)
 
+            existing_media = self._existing_media_names(folder_dir)
+            canonical_stems: dict[str, str] = {}
+            for on_disk_name in existing_media.values():
+                stem = Path(on_disk_name).stem
+                canonical_stems.setdefault(_name_key(stem), stem)
+
             media_uploads: dict[str, BinaryStream] = {}
+            media_keys: set[str] = set()
             caption_uploads: dict[str, BinaryStream] = {}
             for raw_name, stream in files:
-                name = safe_upload_name(raw_name)
-                extension = Path(name).suffix.lower()
-                if extension in IMAGE_EXTENSIONS or extension in VIDEO_EXTENSIONS:
-                    if name in media_uploads:
-                        raise DomainValidationError(
-                            f"Duplicate media filename '{name}' in this upload.", "files"
-                        )
-                    media_uploads[name] = stream
-                elif extension == ".txt":
+                base_name = (raw_name or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+                extension = Path(base_name).suffix.lower()
+                is_caption = extension == ".txt"
+                supported_media = extension in IMAGE_EXTENSIONS or extension in VIDEO_EXTENSIONS
+                if not is_caption and not supported_media:
+                    # Unsupported files (notes, archives, dotfiles such as .DS_Store) are
+                    # intentionally ignored so whole-folder uploads work.
+                    continue
+                try:
+                    name = safe_upload_name(raw_name)
+                except DomainValidationError:
+                    # Names the workspace cannot store safely are skipped as well; the
+                    # request fails below when nothing usable is left.
+                    continue
+                if is_caption:
                     stem = Path(name).stem
-                    if stem in caption_uploads:
+                    key = _name_key(stem)
+                    if key in caption_uploads:
                         raise DomainValidationError(
                             f"Duplicate caption filename for '{stem}' in this upload.", "files"
                         )
-                    caption_uploads[stem] = stream
-                # Other files are intentionally ignored so whole-folder uploads work.
-            if not media_uploads:
+                    caption_uploads[key] = stream
+                    continue
+                key = _name_key(name)
+                existing_name = existing_media.get(key)
+                if existing_name is not None and existing_name != name:
+                    raise DomainValidationError(
+                        f"A media file named '{existing_name}' already exists in this folder. "
+                        f"Upload it as '{existing_name}' or choose a different name.",
+                        "files",
+                    )
+                if key in media_keys:
+                    raise DomainValidationError(
+                        f"Duplicate media filename '{name}' in this upload.", "files"
+                    )
+                media_keys.add(key)
+                media_uploads[name] = stream
+
+            for name in media_uploads:
+                stem = Path(name).stem
+                canonical_stems.setdefault(_name_key(stem), stem)
+            captions_to_write: dict[str, BinaryStream] = {}
+            for key, stream in caption_uploads.items():
+                matched_stem = canonical_stems.get(key)
+                if matched_stem is not None:
+                    captions_to_write[f"{matched_stem}.txt"] = stream
+
+            if not media_uploads and not captions_to_write:
+                if caption_uploads:
+                    raise UnsupportedUploadError(
+                        "No supported images or videos were included in the upload and no "
+                        "caption matched existing media in this folder.",
+                        "files",
+                    )
                 raise UnsupportedUploadError(
                     "No supported images or videos were included in the upload.", "files"
                 )
-
-            existing_stems = self._existing_stems(folder_dir)
-            new_stems = {Path(name).stem for name in media_uploads}
-            valid_caption_stems = existing_stems | new_stems
-            captions_to_write = {
-                stem: stream
-                for stem, stream in caption_uploads.items()
-                if stem in valid_caption_stems
-            }
 
             media_temps: dict[str, Path] = {}
             caption_temps: dict[str, Path] = {}
             try:
                 for name, stream in media_uploads.items():
                     temporary = folder_dir / f".upload-{uuid4().hex}.tmp"
-                    self._copy_upload(stream, temporary, max_bytes, name)
                     media_temps[name] = temporary
-                for stem, stream in captions_to_write.items():
+                    self._copy_upload(stream, temporary, max_bytes, name)
+                for name, stream in captions_to_write.items():
                     temporary = folder_dir / f".upload-{uuid4().hex}.tmp"
-                    self._copy_upload(stream, temporary, max_bytes, f"{stem}.txt")
-                    caption_temps[stem] = temporary
+                    caption_temps[name] = temporary
+                    self._copy_upload(stream, temporary, max_bytes, name)
                 for name, temporary in media_temps.items():
                     os.replace(temporary, folder_dir / name)
-                for stem, temporary in caption_temps.items():
-                    os.replace(temporary, folder_dir / f"{stem}.txt")
+                for name, temporary in caption_temps.items():
+                    os.replace(temporary, folder_dir / name)
             except BaseException:
                 for temporary in (*media_temps.values(), *caption_temps.values()):
                     temporary.unlink(missing_ok=True)
@@ -452,14 +493,14 @@ class LocalDatasetStore:
             return "video"
         return None
 
-    def _existing_stems(self, folder_dir: Path) -> set[str]:
+    def _existing_media_names(self, folder_dir: Path) -> dict[str, str]:
         if not folder_dir.is_dir():
-            return set()
-        stems: set[str] = set()
+            return {}
+        names: dict[str, str] = {}
         for child in folder_dir.iterdir():
             if child.is_file() and self._media_kind(child.suffix.lower()) is not None:
-                stems.add(child.stem)
-        return stems
+                names.setdefault(_name_key(child.name), child.name)
+        return names
 
     def _other_media_with_stem_exists(self, folder_dir: Path, removed_name: str) -> bool:
         removed_stem = Path(removed_name).stem

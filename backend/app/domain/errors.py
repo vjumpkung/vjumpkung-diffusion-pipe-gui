@@ -33,10 +33,18 @@ class PathEscapeError(ValidationError):
 class UploadTooLargeError(DomainError):
     def __init__(self, filename: str, limit: int) -> None:
         super().__init__(
-            f"{filename} exceeds the {limit // (1024 * 1024)} MB upload limit per file"
+            f"{filename} exceeds the {_format_byte_limit(limit)} upload limit per file"
         )
         self.filename = filename
         self.limit = limit
+
+
+def _format_byte_limit(limit: int) -> str:
+    if limit >= 1024 * 1024:
+        return f"{limit / (1024 * 1024):g} MB"
+    if limit >= 1024:
+        return f"{limit / 1024:g} KB"
+    return f"{limit} bytes"
 
 
 class UnsupportedUploadError(ValidationError):
