@@ -338,7 +338,7 @@ export function DownloadsPage() {
                                         aria-hidden="true"
                                     >
                                         <div
-                                            className="h-full rounded-full bg-brand-yellow transition-[width]"
+                                            className="h-full rounded-full bg-foreground transition-[width]"
                                             style={{ width: `${progressPercent(task)}%` }}
                                         />
                                     </div>

@@ -1034,12 +1034,7 @@ export function TrainingPage() {
                             ) : null}
                         </div>
                         {preview ? (
-                            <div
-                                className={cx(
-                                    'mt-4 flex flex-col gap-2.5 transition-opacity',
-                                    !previewIsCurrent && 'opacity-60'
-                                )}
-                            >
+                            <div className="mt-4 flex flex-col gap-2.5">
                                 {preview.checks.map((check) => (
                                     <div key={check.id} className="flex items-start gap-2.5">
                                         {check.ok ? (

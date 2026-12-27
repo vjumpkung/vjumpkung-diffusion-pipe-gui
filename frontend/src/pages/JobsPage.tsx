@@ -496,7 +496,7 @@ export function JobsPage() {
                                         className={cx(
                                             'flex w-full flex-col gap-1 rounded-[10px] px-3 py-3 text-left transition-colors',
                                             selected
-                                                ? 'bg-muted shadow-[inset_0_0_0_1px_var(--border)]'
+                                                ? 'bg-muted shadow-[inset_0_0_0_1px_var(--input)]'
                                                 : 'hover:bg-muted/55'
                                         )}
                                     >
@@ -706,9 +706,7 @@ export function JobsPage() {
                             >
                                 <FileText aria-hidden="true" /> Outputs
                                 {outputs ? (
-                                    <span className="tabular text-[11px] opacity-70">
-                                        {outputs.count}
-                                    </span>
+                                    <span className="tabular text-[11px]">{outputs.count}</span>
                                 ) : null}
                             </button>
                         </div>

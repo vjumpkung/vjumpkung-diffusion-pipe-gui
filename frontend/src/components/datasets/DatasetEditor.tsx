@@ -333,7 +333,7 @@ function MediaTab({ dataset }: { dataset: Dataset }) {
                             aria-pressed={active}
                         >
                             {item.name}
-                            <span className="tabular text-xs opacity-70">
+                            <span className="tabular text-xs">
                                 {item.media.length}
                                 {item.num_repeats > 1 ? ` · ×${item.num_repeats}` : ''}
                             </span>

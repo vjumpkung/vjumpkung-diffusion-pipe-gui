@@ -152,12 +152,12 @@ export function DeployPage() {
                         One image, built for an NVIDIA GPU host
                     </h2>
                     <p className="max-w-[48rem] text-sm leading-relaxed text-muted-foreground">
-                        The image pins the upstream diffusion-pipe commit, installs CUDA-ready
-                        PyTorch, DeepSpeed and JupyterLab in its training virtualenv, builds this
-                        interface, and listens on port 8000 for the GUI and 8888 for JupyterLab. The
-                        repository&apos;s docker workflow publishes it to
-                        ghcr.io/vjumpkung/vjumpkung-diffusion-pipe-gui; you can also build and push
-                        it to your own registry.
+                        The image pins the upstream diffusion-pipe commit, installs CUDA 13 PyTorch
+                        2.9, DeepSpeed, JupyterLab and prebuilt Flash Attention 2.8.3 in its
+                        training virtualenv, builds this interface, and listens on port 8000 for the
+                        GUI and 8888 for JupyterLab. The repository&apos;s docker workflow publishes
+                        it to ghcr.io/vjumpkung/vjumpkung-diffusion-pipe-gui; you can also build and
+                        push it to your own registry.
                     </p>
                 </div>
                 <div className="mt-5">
@@ -172,7 +172,8 @@ export function DeployPage() {
                         'Choose a GPU with enough VRAM for the model and settings you selected.',
                         'Mount a persistent volume at /workspace. Models, datasets, jobs, configs and weights all live under it.',
                         'Expose HTTP ports 8000 (GUI) and 8888 (JupyterLab). Set HF_TOKEN for gated model downloads, and set your own GUI password and JupyterLab token for shared instances.',
-                        'Optional: pass INSTALL_FLASH_ATTN=1 at build time when your model needs Flash Attention; it compiles against the installed PyTorch.'
+                        'Use an NVIDIA driver that supports CUDA 13.0 (580.65.06 or newer on Linux).',
+                        'Flash Attention 2.8.3 is installed by default from the official prebuilt wheel (no compiling); pass INSTALL_FLASH_ATTN=0 to omit it. It needs an Ampere-or-newer GPU (RTX 30 series and up), so RTX 20-series hosts should omit it.'
                     ].map((line) => (
                         <p key={line} className="flex items-start gap-2.5 text-muted-foreground">
                             <span
