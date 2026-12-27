@@ -6,7 +6,7 @@
 #   docker build -f docker/Dockerfile -t diffusion-pipe-gui:latest .
 #
 # Optional build args:
-#   INSTALL_FLASH_ATTN=1     compile Flash Attention against the installed PyTorch
+#   INSTALL_FLASH_ATTN=0     omit the prebuilt Flash Attention wheel (installed by default)
 #   DP_SHA=<git commit>      pin a different upstream diffusion-pipe commit
 #   JUPYTERLAB_VERSION=4.7.0  pin a different JupyterLab release
 
@@ -26,8 +26,9 @@ RUN pnpm build
 ###############################################################################
 # Stage 2: CUDA + Python runtime with diffusion-pipe, DeepSpeed, JupyterLab and FastAPI
 ###############################################################################
-# The devel image includes nvcc for DeepSpeed and optional Flash Attention builds.
-FROM nvidia/cuda:12.8.1-devel-ubuntu24.04 AS runtime
+# The devel image includes nvcc for DeepSpeed kernels. Flash Attention is
+# installed from a prebuilt wheel and does not need nvcc.
+FROM nvidia/cuda:13.0.3-devel-ubuntu24.04 AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
@@ -45,12 +46,12 @@ RUN apt-get update \
 COPY --from=ghcr.io/astral-sh/uv:0.12.13 /uv /uvx /usr/local/bin/
 RUN uv python install 3.12
 
-# --- PyTorch cu128 layer. Kept independent of the upstream checkout so moving
+# --- PyTorch cu130 layer. Kept independent of the upstream checkout so moving
 # --- diffusion-pipe commits does not re-download the CUDA wheels.
 ARG TORCH_VERSION=2.9.0
 ARG TORCHVISION_VERSION=0.24.0
 ARG TORCHAUDIO_VERSION=2.9.0
-ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cu128
+ARG TORCH_INDEX_URL=https://download.pytorch.org/whl/cu130
 RUN uv venv --python 3.12 /opt/diffusion-pipe/.venv \
     && uv pip install --python /opt/diffusion-pipe/.venv/bin/python \
         "torch==${TORCH_VERSION}" \
@@ -73,23 +74,37 @@ WORKDIR /opt/diffusion-pipe
 RUN uv pip install --python /opt/diffusion-pipe/.venv/bin/python -r requirements.txt
 
 # JupyterLab shares the training venv so notebooks can import PyTorch and
-# diffusion-pipe dependencies. Install it before the optional Flash Attention
-# layer so toggling that build arg keeps this layer cached.
+# diffusion-pipe dependencies. Install it before the Flash Attention layer so
+# toggling that build arg keeps this layer cached.
 ARG JUPYTERLAB_VERSION=4.7.0
 RUN uv pip install --python /opt/diffusion-pipe/.venv/bin/python \
         "jupyterlab==${JUPYTERLAB_VERSION}" \
     && /opt/diffusion-pipe/.venv/bin/python -c \
         "import jupyterlab, torch, sys; print('jupyterlab', jupyterlab.__version__, 'torch', torch.__version__); sys.exit(0 if torch.version.cuda else 1)"
 
-# Flash Attention is optional upstream and some models need it. It compiles
-# against the installed PyTorch, so build isolation is off.
-ARG INSTALL_FLASH_ATTN=0
+# Flash Attention 2.8.3 is installed by default from the official prebuilt
+# wheel for CPython 3.12, PyTorch 2.9 + CUDA 13 on linux x86_64. The download
+# is pinned to a release URL and verified against its SHA256 before install,
+# so nothing is compiled and no source build is triggered. The wheel contains
+# sm_80/sm_90/sm_100/sm_120 kernels: Ampere, Ada, Hopper and Blackwell. Turing
+# (RTX 20 series) is not supported by Flash Attention 2.
+# Opt out with --build-arg INSTALL_FLASH_ATTN=0. To switch wheels (another
+# Python, torch or CUDA build), override FLASH_ATTN_VERSION along with
+# FLASH_ATTN_WHEEL_URL and FLASH_ATTN_WHEEL_SHA256.
+ARG INSTALL_FLASH_ATTN=1
 ARG FLASH_ATTN_VERSION=2.8.3
+ARG FLASH_ATTN_WHEEL_URL=https://github.com/Dao-AILab/flash-attention/releases/download/v2.8.3/flash_attn-2.8.3%2Bcu13torch2.9cxx11abiTRUE-cp312-cp312-linux_x86_64.whl
+ARG FLASH_ATTN_WHEEL_SHA256=a4b43bd016f5d475dc34a87aa91b5a239bd0e8972c13f4fc32839b4032465d21
 RUN if [ "${INSTALL_FLASH_ATTN}" = "1" ]; then \
-        uv pip install --python /opt/diffusion-pipe/.venv/bin/python \
-            "flash-attn==${FLASH_ATTN_VERSION}" --no-build-isolation; \
+        curl -fsSL --retry 3 -o /tmp/flash_attn.whl "${FLASH_ATTN_WHEEL_URL}" \
+        && echo "${FLASH_ATTN_WHEEL_SHA256}  /tmp/flash_attn.whl" | sha256sum -c - \
+        && uv pip install --python /opt/diffusion-pipe/.venv/bin/python \
+            --no-deps /tmp/flash_attn.whl \
+        && rm -f /tmp/flash_attn.whl \
+        && /opt/diffusion-pipe/.venv/bin/python -c \
+            "import sys, torch, flash_attn; print('flash_attn', flash_attn.__version__, 'torch', torch.__version__, 'cuda', torch.version.cuda); sys.exit(0 if flash_attn.__version__ == '${FLASH_ATTN_VERSION}' and torch.__version__.startswith('${TORCH_VERSION}') and torch.version.cuda == '13.0' else 1)"; \
     else \
-        echo "Skipping optional Flash Attention (build with --build-arg INSTALL_FLASH_ATTN=1 to include it)."; \
+        echo "Skipping Flash Attention (build with --build-arg INSTALL_FLASH_ATTN=1 to include the prebuilt wheel)."; \
     fi
 
 ###############################################################################
