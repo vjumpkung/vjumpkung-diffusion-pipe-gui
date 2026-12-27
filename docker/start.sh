@@ -38,6 +38,7 @@ if [[ -z "${DIFFUSION_PIPE_GUI_PASSWORD:-}" && "${DIFFUSION_PIPE_GUI_ALLOW_NO_AU
     export DIFFUSION_PIPE_GUI_PASSWORD="${GENERATED_PASSWORD}"
     echo "[diffusion-pipe-gui] Generated a GUI password for this container start:"
     echo "[diffusion-pipe-gui] GUI password: ${DIFFUSION_PIPE_GUI_PASSWORD}"
+    echo "[diffusion-pipe-gui] API and MCP clients send it as: Authorization: Bearer <password>"
     echo "[diffusion-pipe-gui] This password is printed once per start. Set DIFFUSION_PIPE_GUI_PASSWORD to choose your own."
 elif [[ -z "${DIFFUSION_PIPE_GUI_PASSWORD:-}" && "${DIFFUSION_PIPE_GUI_ALLOW_NO_AUTH:-0}" == "1" ]]; then
     echo "[diffusion-pipe-gui] WARNING: password protection is disabled because DIFFUSION_PIPE_GUI_ALLOW_NO_AUTH=1."
@@ -97,6 +98,12 @@ echo "[diffusion-pipe-gui] JupyterLab ready on port ${JUPYTER_PORT}."
 echo "[diffusion-pipe-gui] Runtime: ${RUNTIME}"
 echo "[diffusion-pipe-gui] Workspace: ${WORKSPACE}"
 echo "[diffusion-pipe-gui] Listening on 0.0.0.0:${PORT:-8000} (one worker; the queue lives in this process)."
+if [[ "${DIFFUSION_PIPE_GUI_MCP:-1}" != "0" ]]; then
+    echo "[diffusion-pipe-gui] MCP endpoint: http://localhost:${PORT:-8000}/api/mcp"
+    if [[ -n "${RUNPOD_POD_ID:-}" ]]; then
+        echo "[diffusion-pipe-gui] Runpod MCP: https://${RUNPOD_POD_ID}-${PORT:-8000}.proxy.runpod.net/api/mcp"
+    fi
+fi
 
 exec "${APP_UVICORN}" app.main:app \
     --host 0.0.0.0 \
