@@ -208,23 +208,23 @@ Then create a GPU pod/instance with that image:
 
 | Setting | Value |
 |---|---|
-| HTTP / container port | `8000` |
+| HTTP / container ports | `8000` (GUI), `8888` (JupyterLab) |
 | Volume | `/workspace` |
-| Env (recommended) | `DIFFUSION_PIPE_GUI_PASSWORD`, `HF_TOKEN` (gated models) |
+| Env (recommended) | `DIFFUSION_PIPE_GUI_PASSWORD`, `JUPYTER_TOKEN`, `HF_TOKEN` (gated models) |
 | Optional | `DIFFUSION_PIPE_GUI_COOKIE_SECURE=1` behind direct HTTPS, `DIFFUSION_PIPE_GUI_RUNTIME=demo` for a simulation pod |
-| RunPod URL | `https://<POD_ID>-8000.proxy.runpod.net` |
-| Vast.ai URL | the instance's HTTP URL for mapped port `8000` |
+| RunPod URLs | `https://<POD_ID>-8000.proxy.runpod.net` (GUI), `https://<POD_ID>-8888.proxy.runpod.net/lab` (JupyterLab) |
+| Vast.ai URLs | the instance's HTTP URL for each mapped port: `8000` (GUI), `8888` (JupyterLab at `/lab`) |
 
 Try it locally with Docker:
 
 ```bash
-docker run --rm --gpus all -p 8000:8000 \
+docker run --rm --gpus all -p 8000:8000 -p 8888:8888 \
   -v diffusion-pipe-workspace:/workspace \
-  -e HF_TOKEN -e DIFFUSION_PIPE_GUI_PASSWORD \
+  -e HF_TOKEN -e DIFFUSION_PIPE_GUI_PASSWORD -e JUPYTER_TOKEN \
   <registry>/diffusion-pipe-gui:latest
 ```
 
-The image builds from `nvidia/cuda:12.8.1-devel-ubuntu24.04`, installs PyTorch cu128/DeepSpeed and upstream diffusion-pipe in `/opt/diffusion-pipe`, serves the built SPA from the backend, and uses a single uvicorn worker. See [Cloud deployment](docs/cloud.md) for the complete RunPod/Vast.ai checklist, password behavior, pinning a different upstream commit and troubleshooting.
+The image builds from `nvidia/cuda:12.8.1-devel-ubuntu24.04`, installs PyTorch cu128/DeepSpeed, upstream diffusion-pipe and JupyterLab in `/opt/diffusion-pipe`, serves the built SPA from the backend, and uses a single uvicorn worker. JupyterLab starts on port `8888` with `/workspace` as its root. When `JUPYTER_TOKEN` is unset, the entrypoint generates one and prints it in the container log alongside the GUI password. See [Cloud deployment](docs/cloud.md) for the complete RunPod/Vast.ai checklist, password and token behavior, pinning a different upstream commit and troubleshooting.
 
 ## Running the backend manually
 
@@ -256,6 +256,8 @@ Runtime configuration comes from environment variables at startup; restart the b
 | `DIFFUSION_PIPE_GUI_DEMO_STEP_DELAY` | `0.12` | Seconds between simulated steps (demo only) |
 | `DIFFUSION_PIPE_GUI_WEB_DIR` | `<repo>/backend/web` | Built SPA directory |
 | `DIFFUSION_PIPE_GUI_PORT` | `8000` | Preferred browser-launcher port; falls back to a free port |
+| `JUPYTER_PORT` | `8888` (Docker) | Port for the JupyterLab server started by the Docker entrypoint |
+| `JUPYTER_TOKEN` | generated (Docker) | Token for JupyterLab; when unset, the Docker entrypoint generates and prints one |
 
 Copy [`.env.example`](.env.example) if you prefer a file-based reminder; the app deliberately does not auto-load `.env` files.
 

@@ -22,30 +22,31 @@ const dockerCommands = [
 ].join('\n')
 
 const runCommands = [
-    'docker run --rm --gpus all -p 8000:8000 \\',
+    'docker run --rm --gpus all -p 8000:8000 -p 8888:8888 \\',
     '  -v diffusion-pipe-workspace:/workspace \\',
-    '  -e HF_TOKEN -e DIFFUSION_PIPE_GUI_PASSWORD \\',
+    '  -e HF_TOKEN -e DIFFUSION_PIPE_GUI_PASSWORD -e JUPYTER_TOKEN \\',
     '  -e DIFFUSION_PIPE_GUI_RUNTIME=deepspeed \\',
     '  <registry>/diffusion-pipe-gui:latest'
 ].join('\n')
 
 const runpodSettings = [
     'Image     <registry>/diffusion-pipe-gui:latest',
-    'HTTP port 8000',
+    'HTTP port 8000 (GUI), 8888 (JupyterLab)',
     'Volume    /workspace',
-    'Env       HF_TOKEN, DIFFUSION_PIPE_GUI_PASSWORD',
+    'Env       HF_TOKEN, DIFFUSION_PIPE_GUI_PASSWORD, JUPYTER_TOKEN',
     '',
-    '# Open the pod proxy URL on port 8000:',
-    'https://<POD_ID>-8000.proxy.runpod.net'
+    '# Open the pod proxy URLs:',
+    'https://<POD_ID>-8000.proxy.runpod.net',
+    'https://<POD_ID>-8888.proxy.runpod.net/lab'
 ].join('\n')
 
 const vastSettings = [
     'Image          <registry>/diffusion-pipe-gui:latest',
-    'Container port 8000  (-p 8000:8000)',
+    'Container port 8000 (GUI), 8888 (JupyterLab)',
     'Volume         /workspace',
-    'Env            HF_TOKEN, DIFFUSION_PIPE_GUI_PASSWORD',
+    'Env            HF_TOKEN, DIFFUSION_PIPE_GUI_PASSWORD, JUPYTER_TOKEN',
     '',
-    '# Open the instance HTTP URL for port 8000'
+    '# Open the instance HTTP URL for port 8000 or 8888/lab'
 ].join('\n')
 
 const deployCards: Array<{
@@ -80,7 +81,7 @@ const deployCards: Array<{
         tone: 'tag-pink',
         icon: HardDrive,
         description:
-            'Launch an instance with the pushed image and map container port 8000. Keep /workspace on a volume, or mount a host path you already use for models.',
+            'Launch an instance with the pushed image and map container ports 8000 and 8888. Keep /workspace on a volume, or mount a host path you already use for models.',
         code: vastSettings
     }
 ]
@@ -152,8 +153,9 @@ export function DeployPage() {
                     </h2>
                     <p className="max-w-[48rem] text-sm leading-relaxed text-muted-foreground">
                         The image pins the upstream diffusion-pipe commit, installs CUDA-ready
-                        PyTorch and DeepSpeed in its own virtualenv, builds this interface, and
-                        listens on port 8000. The repository&apos;s docker workflow publishes it to
+                        PyTorch, DeepSpeed and JupyterLab in its training virtualenv, builds this
+                        interface, and listens on port 8000 for the GUI and 8888 for JupyterLab. The
+                        repository&apos;s docker workflow publishes it to
                         ghcr.io/vjumpkung/vjumpkung-diffusion-pipe-gui; you can also build and push
                         it to your own registry.
                     </p>
@@ -169,7 +171,7 @@ export function DeployPage() {
                     {[
                         'Choose a GPU with enough VRAM for the model and settings you selected.',
                         'Mount a persistent volume at /workspace. Models, datasets, jobs, configs and weights all live under it.',
-                        'Expose HTTP port 8000. Set HF_TOKEN for gated model downloads and set your own GUI password for shared instances.',
+                        'Expose HTTP ports 8000 (GUI) and 8888 (JupyterLab). Set HF_TOKEN for gated model downloads, and set your own GUI password and JupyterLab token for shared instances.',
                         'Optional: pass INSTALL_FLASH_ATTN=1 at build time when your model needs Flash Attention; it compiles against the installed PyTorch.'
                     ].map((line) => (
                         <p key={line} className="flex items-start gap-2.5 text-muted-foreground">
@@ -263,6 +265,17 @@ export function DeployPage() {
                                 </span>{' '}
                                 so the session cookie is marked Secure. Cookies are HttpOnly and
                                 SameSite=Strict.
+                            </span>
+                        </li>
+                        <li className="flex items-start gap-3">
+                            <span className="tag tag-cyan mt-0.5 shrink-0">Notebooks</span>
+                            <span>
+                                JupyterLab starts on port 8888 with a random{' '}
+                                <span className="font-mono text-xs">JupyterLab token: …</span>{' '}
+                                printed at startup when{' '}
+                                <span className="font-mono text-xs">JUPYTER_TOKEN</span> is not set.
+                                It can run code as root inside the container and change workspace
+                                files, so protect its token like the GUI password.
                             </span>
                         </li>
                         <li className="flex items-start gap-3">

@@ -8,6 +8,7 @@
 # Optional build args:
 #   INSTALL_FLASH_ATTN=1     compile Flash Attention against the installed PyTorch
 #   DP_SHA=<git commit>      pin a different upstream diffusion-pipe commit
+#   JUPYTERLAB_VERSION=4.7.0  pin a different JupyterLab release
 
 ###############################################################################
 # Stage 1: build the React SPA into /src/backend/web
@@ -23,7 +24,7 @@ COPY frontend/ ./
 RUN pnpm build
 
 ###############################################################################
-# Stage 2: CUDA + Python runtime with diffusion-pipe, DeepSpeed and FastAPI
+# Stage 2: CUDA + Python runtime with diffusion-pipe, DeepSpeed, JupyterLab and FastAPI
 ###############################################################################
 # The devel image includes nvcc for DeepSpeed and optional Flash Attention builds.
 FROM nvidia/cuda:12.8.1-devel-ubuntu24.04 AS runtime
@@ -71,6 +72,15 @@ RUN git init /opt/diffusion-pipe \
 WORKDIR /opt/diffusion-pipe
 RUN uv pip install --python /opt/diffusion-pipe/.venv/bin/python -r requirements.txt
 
+# JupyterLab shares the training venv so notebooks can import PyTorch and
+# diffusion-pipe dependencies. Install it before the optional Flash Attention
+# layer so toggling that build arg keeps this layer cached.
+ARG JUPYTERLAB_VERSION=4.7.0
+RUN uv pip install --python /opt/diffusion-pipe/.venv/bin/python \
+        "jupyterlab==${JUPYTERLAB_VERSION}" \
+    && /opt/diffusion-pipe/.venv/bin/python -c \
+        "import jupyterlab, torch, sys; print('jupyterlab', jupyterlab.__version__, 'torch', torch.__version__); sys.exit(0 if torch.version.cuda else 1)"
+
 # Flash Attention is optional upstream and some models need it. It compiles
 # against the installed PyTorch, so build isolation is off.
 ARG INSTALL_FLASH_ATTN=0
@@ -101,6 +111,7 @@ ENV DIFFUSION_PIPE_GUI_RUNTIME=deepspeed \
     DIFFUSION_PIPE_GUI_DP_PYTHON=/opt/diffusion-pipe/.venv/bin/python \
     DIFFUSION_PIPE_GUI_DP_LAUNCHER=/opt/diffusion-pipe/.venv/bin/deepspeed \
     DIFFUSION_PIPE_GUI_WEB_DIR=/opt/app/backend/web \
+    JUPYTER_PORT=8888 \
     HF_HOME=/workspace/.cache/huggingface
 
 RUN mkdir -p /workspace
@@ -114,6 +125,6 @@ LABEL org.opencontainers.image.title="Diffusion Pipe GUI" \
       org.opencontainers.image.version="${APP_VERSION}" \
       org.opencontainers.image.revision="${GIT_REVISION}"
 
-EXPOSE 8000
+EXPOSE 8000 8888
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/start.sh"]
